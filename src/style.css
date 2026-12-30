@@ -66,4 +66,4 @@ button { font: inherit; color: inherit; border: 0; cursor: pointer; touch-action
   /* 背が低いので、説明をメダルとボタンの間に入れる */
   #help { position: absolute; top: 0; left: 130px; right: 170px; font-size: 12px; line-height: 1.45; padding: 3px 10px; width: fit-content; max-width: calc(100% - 300px); }
 }
-@media (orientation: portrait) { #help { font-size: 13px; } #big { top: 24%; } }
+@media (orientation: portrait) { #help { font-size: 13px; } #big { top: 24%; } .touch #gauge { bottom: calc(26px + var(--sb) + var(--pad)); } }
