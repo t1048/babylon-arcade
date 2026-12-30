@@ -19,7 +19,7 @@ const GRIP = 0.3, SLIP = 0.3; // 閉じる力と、力が抜けて開くとき�
 const HOLD = 0.12;       // 持ち上げ始めてから爪の力が抜けるまでの高さ。難しさはここと BAR.z で決まる（端をねらって 3〜4 回）
 const BOX_MASS = 0.3;
 /** 景品と大きさの倍率。箱は表を上にして寝かせ、幅を棒と直角に渡す */
-const LINEUP: readonly [PrizeId, number][] = [['robot', 1], ['candy', 0.95], ['car', 0.9], ['figure', 1.12]];
+const LINEUP: readonly [PrizeId, number][] = [['robot', 1], ['candy', 0.95], ['car', 0.9], ['figure', 1.08]];
 const FLAT = Quaternion.RotationAxis(Vector3.Up(), Math.PI / 2).multiply(Quaternion.RotationAxis(Vector3.Right(), Math.PI / 2));
 
 type Phase = 'ready' | 'x' | 'waitZ' | 'z' | 'aim' | 'down' | 'grip' | 'up' | 'top' | 'home' | 'settle';
@@ -43,8 +43,11 @@ export const createUfo: MachineFactory = ({ root, kit, wallet, sound, ui, physic
     drawArm(kit, n, ARM.map(([x, y]) => [x * s, y] as const), 0.018, 0.034, '#e8ecf5', '#ffc928'); return { s, node: n, body: null as PhysicsBody | null, joint: null as Physics6DoFConstraint | null };
   });
 
+  // 物理を読み込むまで飾っておく箱
+  const sample = kit.node('sample', root, [0.1, BAR_TOP + PRIZES.robot.size.d / 2, 0]); sample.rotationQuaternion = FLAT.clone(); makePrize(kit, 'robot', sample);
+
   let group: BodyGroup | null = null, headBody: PhysicsBody, prize: Prize | null = null, next = 0;
-  let phase: Phase = 'ready', t = 0, hold = false, quiet = false, stuck = 0, falling = false, lowest = LOW, aimed = 0;
+  let phase: Phase = 'ready', t = 0, hold = false, quiet = false, stuck = 0, plays = 0, falling = false, lowest = LOW, aimed = 0;
   const x = new Axis(HOME.x), y = new Axis(TOP), z = new Axis(HOME.z), sway = new Sway(0.18);
   const before = { p: new Vector3(), q: new Quaternion() }; // この回に降りる前の箱
   const enter = (p: Phase) => { phase = p; t = 0; };
@@ -52,7 +55,7 @@ export const createUfo: MachineFactory = ({ root, kit, wallet, sound, ui, physic
 
   // ---- 体を作る ----
   function setup(): void {
-    group = physics.group();
+    group = physics.group(); sample.dispose();
     for (const s of [-1, 1]) {
       const bar = kit.node('bar', root, [0, BAR.y, s * BAR.z]); group.add(bar, new PhysicsShapeCapsule(new Vector3(-IN.x, 0, 0), new Vector3(IN.x, 0, 0), BAR.r, scene), { motion: 'static', friction: 0.45 });
       group.wall(root, [0.1, 1.4, 1.4], [s * (IN.x + 0.05), 1.3, 0]); group.wall(root, [1.5, 1.4, 0.1], [0, 1.3, s * (IN.z + 0.05)]);
@@ -78,13 +81,13 @@ export const createUfo: MachineFactory = ({ root, kit, wallet, sound, ui, physic
   function mask(s: PhysicsShape, member: number, hits: number): void { s.filterMembershipMask = member; s.filterCollideMask = hits; }
   /** 爪を動かす力。dir は 1 で開く、-1 で閉じる */
   function motor(dir: 1 | -1, force: number): void { for (const a of arms) { a.joint!.setAxisMotorTarget(Ax.ANGULAR_X, a.s * dir * 2.4); a.joint!.setAxisMotorMaxForce(Ax.ANGULAR_X, force); } }
-  /** 次の箱を棒の上に置く */
-  function put(): void {
+  /** 次の箱を棒の上に置く。shift は奥への寄せ（端が落ちやすくなる） */
+  function put(shift = 0): void {
     if (prize) { group!.remove(prize.body); prize.node.dispose(); }
     const [id, k] = LINEUP[next++ % LINEUP.length], { w, h, d } = PRIZES[id].size, node = kit.node('ufo-box', root), size = new Vector3(w * k, h * k, d * k); makePrize(kit, id, node, k);
-    node.rotationQuaternion = FLAT.clone(); node.position.set(0.1, BAR_TOP + size.z / 2 + 0.004, 0);
+    node.rotationQuaternion = FLAT.clone(); node.position.set(0.1, BAR_TOP + size.z / 2 + 0.004, shift);
     const shape = new PhysicsShapeBox(Vector3.Zero(), Quaternion.Identity(), size, scene); mask(shape, 1, 0xff);
-    prize = { id, node, half: size.scale(0.5), got: false, body: group!.add(node, shape, { mass: BOX_MASS, friction: 0.45, restitution: 0.02, linearDamping: 0.1, angularDamping: 0.6 }) }; stuck = 0;
+    prize = { id, node, half: size.scale(0.5), got: false, body: group!.add(node, shape, { mass: BOX_MASS, friction: 0.45, restitution: 0.02, linearDamping: 0.1, angularDamping: 0.6 }) }; stuck = plays = 0;
   }
   /** 真上から見て、その場所の箱の上面の高さ。箱がなければ null */
   function boxTop(px: number, pz: number): number | null {
@@ -136,6 +139,8 @@ export const createUfo: MachineFactory = ({ root, kit, wallet, sound, ui, physic
     if (p.got) { put(); return; }
     const moved = Vector3.Distance(pos, before.p), dot = Math.min(1, Math.abs(Quaternion.Dot(before.q, p.node.rotationQuaternion!))), turn = 2 * Math.acos(dot);
     stuck = touched && moved < 0.003 && turn < 0.02 ? stuck + 1 : 0;
+    // 同じ箱で長く落ちないときは、店員が落ちやすい位置へ寄せてくれる
+    if (++plays >= 10) { next--; put(0.03); ui.toast('店員が、落ちやすい位置に置き直してくれました', 3); return; }
     if (Math.abs(pos.x) > 0.44 || Math.abs(pos.z) > 0.3 || stuck >= 3) { next--; put(); ui.toast('箱を元の位置に置き直しました'); return; }
     if (moved > 0.003 || turn > 0.02) { const last = edge() < 0.016; ui.big(last ? '惜しい！ あと少し' : 'ずれた！', last ? 'win' : 'info', 1.2); play(last ? 'reach' : 'tick'); if (!last && Math.abs(aimed) < 0.05) ui.toast('コツ: 箱の手前か奥の端をつかむと、大きくずれる'); }
     else { ui.big(touched ? 'びくともしない…' : '空ぶり…', 'lose', 1.1); play('lose'); }
@@ -145,11 +150,13 @@ export const createUfo: MachineFactory = ({ root, kit, wallet, sound, ui, physic
   function edge(): number {
     const p = prize!, a = Vector3.Right().applyRotationQuaternion(p.node.rotationQuaternion!), reach = Math.abs(a.z) * p.half.x; return Math.abs(a.y) > 0.1 ? 0 : reach - BAR.z - Math.abs(p.node.position.z);
   }
+  /** 爪が画面から出ないように、見る場所を横へ寄せる */
+  const follow = (c: PlayCamera, k: number): PlayCamera => { const s = (head.position.x - 0.1) * k; return { ...c, pos: [c.pos[0] + s, c.pos[1], c.pos[2]], target: [c.target[0] + s, c.target[1], c.target[2]] }; };
   function show(): void {
     const p = head.position; gantry.set(x.p, z.p, p.x, p.y + 0.08, p.z);
     const on = phase === 'ready' || phase === 'x' || phase === 'waitZ' || phase === 'z' || phase === 'aim' || phase === 'down', bar = Math.abs(Math.abs(p.z) - BAR.z) < BAR.r ? BAR_TOP : IN.floor + 0.01;
     marker.set(on, p.x, p.z, boxTop(p.x, p.z) ?? bar, p.y);
-    machine.camera = phase === 'waitZ' || phase === 'z' || phase === 'aim' ? VIEW.z : phase === 'ready' || phase === 'x' ? { ...VIEW.x, pos: [x.p, 1.68, -1.75], target: [x.p * 0.4, 1.22, 0] } : VIEW.low; // 横を決める間は爪の真後ろから見て、箱と重なればまっすぐになる
+    machine.camera = phase === 'waitZ' || phase === 'z' || phase === 'aim' ? follow(VIEW.z, 0.4) : phase === 'ready' || phase === 'x' ? { ...VIEW.x, pos: [x.p, 1.68, -1.75], target: [x.p * 0.4, 1.22, 0] } : follow(VIEW.low, 0.8); // 横を決める間は爪の真後ろから見て、箱と重なればまっすぐになる
     const text: Partial<Record<Phase, string>> = { ready: `→ を押している間だけ横へ動く（1 回 ${COST} 枚）`, x: '離すと横の位置が決まる', waitZ: '次は ↑ を押している間だけ奥へ', z: '離すと爪が降りる', aim: '降ります', down: '降ります', grip: 'つかむ！', up: slipped ? '力が抜けた…' : '持ち上げる！' };
     ui.status(text[phase] ?? (prize?.got ? '景品は店の棚に並びます' : '戻ります')); ui.okLabel(phase === 'waitZ' || phase === 'z' ? '奥へ' : '横へ');
     sound.loop('motor', !quiet && (phase === 'x' || phase === 'z' || phase === 'down' || phase === 'up' || phase === 'home'));
