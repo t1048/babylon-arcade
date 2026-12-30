@@ -38,3 +38,5 @@ npm run shots    # 開発サーバーを動かしたまま、各台を 1 回ず�
 文書: [仕様書](docs/spec.md)／[台の設計](docs/design/machines.md)／[確認結果](docs/test-report.md)／[決定ログ](docs/pm/decisions.md)／[作業の手引き](AGENTS.md)
 
 `main` に入れると公開ページが更新される。ライセンスは MIT。
+
+状態: 試作 0.1 を公開中。5 台とも遊べる。実機のスマホでの確認はこれから（[確認結果](docs/test-report.md)）。
