@@ -48,12 +48,13 @@ export interface Machine {
   enter(): void;
   /** 遊んでいる間だけ毎フレーム。dt は秒（最大 0.05）。
    *  input.pressed は押したフレームだけ、input.held は押している間 true。ごく短いタップでも両方が 1 フレームは true になる。
-   *  「離したら確定」は、前に押されていて held が false になったことで判断する。back は main が処理するので見なくてよい */
+   *  「離したら確定」は、前に押されていて held が false になったことで判断する。
+   *  中断（指の取り消し・フォーカス喪失）でも held は false になるので、賭けのように中断で実行したくないことは released で判断する。back は main が処理するので見なくてよい */
   update(dt: number, input: MachineInput): void;
   /** 物理の 1 刻み（1/60 秒）の直前。動く台や爪（kinematic）の速さはここで決める */
   fixedUpdate?(step: number): void;
   /** やめるとき。その場で終わらせる（待たない）。結果が決まる前の賭けは返し、決まった分は払い終える。物理の台は group.freeze()。
-   *  タブを閉じるときにも呼ばれる。続き音（sound.loop）と画面の状態表示は main が片付ける */
+   *  タブを閉じるとき・裏に回ったときにも呼ばれる（裏から戻ると、もう一度 enter() が呼ばれる）。続き音（sound.loop）と画面の状態表示は main が片付ける */
   exit(): void;
 }
 export type MachineFactory = (ctx: MachineCtx) => Machine;

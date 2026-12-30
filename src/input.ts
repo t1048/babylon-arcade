@@ -1,10 +1,11 @@
 /** キーボードとタッチを 1 つにまとめる。
  *  held = 押している間、pressed = 押したフレームだけ true。
+ *  released = 指やキーを自分で離したフレームだけ true。中断（取り消し・フォーカス喪失・画面の切り替え）では true にならない。
  *  1 フレームより短いタップでも、pressed と held は必ず 1 フレーム true になる。 */
 export type Key = 'up' | 'down' | 'left' | 'right' | 'ok' | 'back';
 export type Keys = Readonly<Record<Key, boolean>>;
 /** 台の update に渡るもの */
-export interface MachineInput { readonly held: Keys; readonly pressed: Keys }
+export interface MachineInput { readonly held: Keys; readonly pressed: Keys; readonly released: Keys }
 
 const KEYS: readonly Key[] = ['up', 'down', 'left', 'right', 'ok', 'back'];
 const CODES: Record<string, Key> = {
@@ -15,7 +16,7 @@ const none = (): Record<Key, boolean> => ({ up: false, down: false, left: false,
 const STICK = 50; // スティックを倒しきる距離（px）
 
 export class Input implements MachineInput {
-  held = none(); pressed = none();
+  held = none(); pressed = none(); released = none();
   /** 歩行用: 左スティック（-1〜1、y は前が +）と、このフレームの視点の移動量（ラジアン） */
   move = { x: 0, y: 0 }; look = { x: 0, y: 0 };
   /** スティックの表示用。触れていなければ null */
@@ -28,7 +29,7 @@ export class Input implements MachineInput {
   onKind: (touch: boolean) => void = () => {};
 
   private sources = new Map<string, Key>(); // 押している元（キーや指）ごとの割り当て
-  private queue = new Set<Key>();
+  private queue = new Set<Key>(); private ups = new Set<Key>();
   private lookAcc = { x: 0, y: 0 };
   private stickId = -1; private lookId = -1; private last = { x: 0, y: 0 };
   private canvas: HTMLCanvasElement;
@@ -58,8 +59,8 @@ export class Input implements MachineInput {
   /** 毎フレームの最初に 1 回呼ぶ */
   begin(): void {
     const down = new Set(this.sources.values());
-    for (const k of KEYS) { this.pressed[k] = this.queue.has(k); this.held[k] = down.has(k) || this.pressed[k]; }
-    this.queue.clear();
+    for (const k of KEYS) { this.pressed[k] = this.queue.has(k); this.held[k] = down.has(k) || this.pressed[k]; this.released[k] = !this.held[k] && this.ups.delete(k); }
+    this.queue.clear(); // ups は、短いタップなら次のフレームで released になる
     this.look.x = this.lookAcc.x; this.look.y = this.lookAcc.y; this.lookAcc.x = this.lookAcc.y = 0;
     const s = this.stick;
     this.move.x = (this.held.right ? 1 : 0) - (this.held.left ? 1 : 0) + (s ? s.dx / STICK : 0);
@@ -67,10 +68,13 @@ export class Input implements MachineInput {
     const l = Math.hypot(this.move.x, this.move.y); if (l > 1) { this.move.x /= l; this.move.y /= l; }
   }
   /** 同じ元が別のキーへ移ったとき（十字キーの上で指を滑らせたとき）も押し直しになる */
-  down(source: string, k: Key): void { if (this.enabled && this.sources.get(source) !== k) { this.sources.set(source, k); this.queue.add(k); } }
-  up(source: string): void { this.sources.delete(source); }
+  down(source: string, k: Key): void { if (!this.enabled || this.sources.get(source) === k) return; this.up(source); this.sources.set(source, k); this.queue.add(k); this.ups.delete(k); }
+  /** 自分で離した */
+  up(source: string): void { const k = this.sources.get(source); if (k && this.cancel(source)) this.ups.add(k); }
+  /** 中断された。released にしない。ほかに押している元がなくなったら true */
+  cancel(source: string): boolean { const k = this.sources.get(source); return this.sources.delete(source) && ![...this.sources.values()].includes(k!); }
   /** 押した記録も含めて全部離す。場面の切り替えとフォーカスを失ったときに使う */
-  releaseAll(): void { this.sources.clear(); this.queue.clear(); this.stick = null; this.stickId = this.lookId = -1; this.lookAcc.x = this.lookAcc.y = 0; }
+  releaseAll(): void { this.sources.clear(); this.queue.clear(); this.ups.clear(); this.stick = null; this.stickId = this.lookId = -1; this.lookAcc.x = this.lookAcc.y = 0; }
 
   lock(): void {
     if (document.pointerLockElement || !this.canvas.requestPointerLock) return;

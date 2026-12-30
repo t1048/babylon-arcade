@@ -37,11 +37,12 @@ type Spot = (typeof machines)[number];
 interface Pose { x: number; y: number; z: number; yaw: number; pitch: number; fov: number }
 let state: 'title' | 'walk' | 'loading' | 'play' = 'title';
 let paused = false; // 設定を開いている間は台を止める
+let settled: { before: number; after: number } | null = null; // 裏に回って精算を済ませた台。戻ったら始め直す
 let current: Spot | null = null, target: Spot | 'exchange' | null = null, blend = 0, wasLocked = false;
 let pose: Pose | null = null; // 台を見るカメラ（なめらかに追う）
 let medals = wallet.medals; ui.medals(medals);
 
-const setInput = () => { input.releaseAll(); input.enabled = state === 'walk' || state === 'play'; input.walking = state === 'walk'; };
+const setInput = () => { input.releaseAll(); input.enabled = !paused && (state === 'walk' || state === 'play'); input.walking = state === 'walk'; };
 
 // ---- 遊ぶ・やめる ----
 async function play(s: Spot): Promise<void> {
@@ -51,11 +52,18 @@ async function play(s: Spot): Promise<void> {
     state = 'loading'; setInput(); ui.toast('読み込み中…', 60);
     try { await physics.load(); ui.toast('準備ができました', 0.8); } catch (e) { console.warn('物理の読み込みに失敗', e); state = 'walk'; setInput(); ui.toast('読み込めませんでした。通信を確かめて、もう一度押してください', 4); return; }
   }
-  state = 'play'; current = s; pose = null; setInput(); ui.setPlaying(true); ui.help(s.m.name, s.m.help); s.m.enter();
+  state = 'play'; current = s; pose = null; settled = null; setInput(); begin(s.m);
 }
+function begin(m: Machine): void { ui.setPlaying(true); ui.help(m.name, m.help); m.enter(); }
 function leave(): void {
   if (state !== 'play' || !current) return;
-  current.m.exit(); sound.stopLoops(); state = 'walk'; setInput(); ui.setPlaying(false); player.stop(); if (wasLocked) input.lock();
+  if (!settled) current.m.exit(); settled = null; sound.stopLoops(); state = 'walk'; setInput(); ui.setPlaying(false); player.stop(); if (wasLocked && !paused) input.lock();
+}
+/** 裏に回ったまま破棄されると pagehide が来ないので、裏に回った時点で精算する。戻ったら同じ台の始めから続ける */
+function onVisibility(): void {
+  if (state !== 'play' || !current) return;
+  if (document.hidden) { if (settled) return; settled = { before: wallet.medals, after: wallet.medals }; current.m.exit(); sound.stopLoops(); settled.after = wallet.medals; }
+  else if (settled) { const n = settled.after - settled.before; settled = null; begin(current.m); ui.toast(`中断したので精算しました${n > 0 ? `（+${n} 枚）` : ''}`); }
 }
 function act(): void {
   if (state !== 'walk' || !target) return; if (target !== 'exchange') { void play(target); return; }
@@ -97,7 +105,7 @@ function frame(): void {
   if (state === 'walk') {
     player.update(dt, input); target = findTarget();
     ui.prompt(target === null ? '' : target === 'exchange' ? '両替する' : `${target.m.name}で遊ぶ`); if (input.pressed.ok) act();
-  } else if (state === 'play' && current && !paused) {
+  } else if (state === 'play' && current && !paused && !settled) {
     if (input.pressed.back) leave();
     else { const m = current.m; m.update(dt, input); if (m.physics) physics.advance(dt, (step) => m.fixedUpdate?.(step)); }
   }
@@ -105,11 +113,12 @@ function frame(): void {
 }
 scene.onBeforeRenderObservable.add(frame); engine.runRenderLoop(() => scene.render());
 
-wallet.onChange(() => { ui.medals(wallet.medals, wallet.medals > medals); medals = wallet.medals; });
+wallet.onChange((kind) => { if (kind === 'volume') { sound.setVolume(wallet.volume); ui.setVolume(wallet.volume); } if (kind !== 'medals') return; ui.medals(wallet.medals, wallet.medals > medals); medals = wallet.medals; });
 ui.onStart = () => { sound.start(); ui.closeTitle(); state = 'walk'; setInput(); if (!ui.touch) input.lock(); };
 ui.onPrompt = act; ui.onQuit = leave;
-ui.onVolume = (v) => { wallet.setVolume(v); sound.setVolume(v); };
-ui.onSettings = (open) => { paused = open; if (open) { input.releaseAll(); input.enabled = false; input.unlock(); } else { setInput(); sound.play('button'); } };
+ui.onVolume = (v) => wallet.setVolume(v);
+ui.onSettings = (open) => { paused = open; sound.muteLoops(open); if (open) { input.releaseAll(); input.enabled = false; input.unlock(); } else { setInput(); sound.play('button'); } };
+document.addEventListener('visibilitychange', onVisibility);
 addEventListener('pagehide', leave); // タブを閉じるとき、賭けの途中を精算する
 
 if (import.meta.env.DEV) {

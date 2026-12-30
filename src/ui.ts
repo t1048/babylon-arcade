@@ -26,7 +26,7 @@ export class Ui {
   onStart: () => void = () => {}; onPrompt: () => void = () => {}; onQuit: () => void = () => {};
   onVolume: (v: number) => void = () => {}; onSettings: (open: boolean) => void = () => {};
   private el: (id: string) => HTMLElement; private root: HTMLElement; private coarse = matchMedia('(pointer: coarse)');
-  private toastTimer = 0; private playing = false; private promptText = '';
+  private toastTimer = 0; private playing = false; private promptText = ''; private lastTap = -1e9;
 
   constructor(input: Input, volume: number) {
     this.root = document.getElementById('ui')!; this.root.innerHTML = HTML; this.el = (id) => document.getElementById(id)!;
@@ -70,7 +70,19 @@ export class Ui {
   stick(s: Input['stick']): void { const e = this.el('stick'); e.hidden = !s; if (s) { e.style.left = s.x + 'px'; e.style.top = s.y + 'px'; (e.firstElementChild as HTMLElement).style.transform = `translate(${s.dx}px,${s.dy}px)`; } }
   openSettings(on: boolean): void { this.el('settings').hidden = !on; this.onSettings(on); }
 
-  private click(id: string, f: () => void): void { this.el(id).addEventListener('click', () => { (document.activeElement as HTMLElement | null)?.blur(); f(); }); }
+  setVolume(v: number): void { const e = this.el('vol') as HTMLInputElement; e.value = String(Math.round(v * 100)); this.el('volText').textContent = e.value + '%'; }
+
+  /** ほかの指が触れていると click が出ないことがあるので、指とペンは離した時点で実行する。
+   *  直後に来る click は、下から現れた別のボタンに当たることもあるので、全ボタンで無視する（キーボードの click は detail が 0） */
+  private click(id: string, f: () => void): void {
+    const e = this.el(id), run = () => { (document.activeElement as HTMLElement | null)?.blur(); f(); };
+    e.addEventListener('pointerup', (p) => {
+      if (p.pointerType === 'mouse') return; const r = e.getBoundingClientRect();
+      if (p.clientX < r.left || p.clientX > r.right || p.clientY < r.top || p.clientY > r.bottom) return; // 外へずらして離したら取り消し
+      this.lastTap = p.timeStamp; run();
+    });
+    e.addEventListener('click', (c) => { if (c.detail === 0 || c.timeStamp - this.lastTap > 700) run(); });
+  }
   private setTouch(on: boolean): void { if (on === this.touch) return; this.touch = on; this.root.classList.toggle('touch', on); this.measure(); }
   private measure(): void {
     if (!this.playing) return;
@@ -82,7 +94,7 @@ export class Ui {
   /** 十字キーは 1 枚の円として扱い、指を滑らせても向きが変わる */
   private bindPad(input: Input): void {
     const pad = this.el('dpad'), ok = this.el('ok'), marks = new Map<number, Element>();
-    const clear = (id: number) => { input.up('p' + id); marks.get(id)?.classList.remove('on'); marks.delete(id); };
+    const clear = (id: number, cancelled = false) => { if (cancelled) input.cancel('p' + id); else input.up('p' + id); marks.get(id)?.classList.remove('on'); marks.delete(id); };
     const steer = (e: PointerEvent) => {
       const r = pad.getBoundingClientRect(), x = (e.clientX - r.left) / r.width - 0.5, y = (e.clientY - r.top) / r.height - 0.5;
       if (Math.hypot(x, y) < 0.1) { clear(e.pointerId); return; }
@@ -94,6 +106,6 @@ export class Ui {
     pad.addEventListener('pointerdown', (e) => { grab(pad, e); steer(e); });
     pad.addEventListener('pointermove', (e) => { if (pad.hasPointerCapture(e.pointerId)) steer(e); });
     ok.addEventListener('pointerdown', (e) => { grab(ok, e); marks.set(e.pointerId, ok); ok.classList.add('on'); input.down('p' + e.pointerId, 'ok'); });
-    for (const el of [pad, ok]) for (const n of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) el.addEventListener(n, (e) => clear(e.pointerId));
+    for (const el of [pad, ok]) for (const n of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) el.addEventListener(n, (e) => clear(e.pointerId, n !== 'pointerup'));
   }
 }

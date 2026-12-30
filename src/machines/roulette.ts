@@ -98,8 +98,6 @@ export const createRoulette: MachineFactory = ({ root, kit, wallet, sound, ui })
     ui.status(`出目 ${n}　賭け ${paid} 枚 → 払い戻し ${pay} 枚`); ui.okLabel('次へ'); sound.play('stop'); sound.play(pay >= 36 ? 'jackpot' : pay ? 'win' : 'lose'); return pay;
   }
   function next(): void { mode = 'bet'; shown = null; bets.clear(); hold = -1; halo.node.setEnabled(false); cursor.node.setEnabled(true); redraw(); ui.okLabel('賭ける'); status(); }
-  /** 押している途中で画面の回転や切り替えがあると、離したことになる。賭けた扱いにしない */
-  for (const n of ['resize', 'blur'] as const) addEventListener(n, () => { hold = -1; });
   cursor.set(CELLS[spot]); placeBall(0);
 
   return {
@@ -107,7 +105,7 @@ export const createRoulette: MachineFactory = ({ root, kit, wallet, sound, ui })
     help: [['十字キー', '選ぶ'], ['決定', '1 枚賭ける'], ['長押し', '回す']],
     camera: look(),
     enter() { next(); cursor.set(CELLS[spot]); omega = 0.15; this.camera = look(); },
-    update(dt: number, { held, pressed }: MachineInput) {
+    update(dt: number, { held, pressed, released }: MachineInput) {
       t += dt; clock += dt; this.camera = look();
       if (mode === 'bet') {
         theta += 0.15 * dt;
@@ -121,7 +119,7 @@ export const createRoulette: MachineFactory = ({ root, kit, wallet, sound, ui })
         if (pressed.ok) hold = 0;
         else if (hold >= 0 && held.ok) hold += dt;
         if (hold >= HOLD) { hold = -1; spin(); }
-        else if (hold >= 0 && !held.ok) { hold = -1; bet(); }
+        else if (hold >= 0 && !held.ok) { hold = -1; if (released.ok) bet(); } // 中断されたときは賭けない
         ui.gauge(hold > 0.12 ? hold / HOLD : null);
         cursor.pulse(clock);
       } else if (mode === 'spin') {

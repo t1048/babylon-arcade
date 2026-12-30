@@ -16,18 +16,19 @@ export type LoopSfx = 'motor' | 'reel' | 'roll';
 
 export class Sound {
   ctx: AudioContext | null = null;
-  private master!: GainNode; private noise!: AudioBuffer; private volume: number;
+  private master!: GainNode; private loopBus!: GainNode; private noise!: AudioBuffer; private volume: number;
   private loops = new Map<LoopSfx, () => void>(); private lastAt = new Map<Sfx, number>(); private nextBlip = 0;
   constructor(volume: number) {
     this.volume = volume;
     document.addEventListener('visibilitychange', () => { if (document.hidden) void this.ctx?.suspend(); else this.resume(); });
-    addEventListener('pointerup', () => this.resume());
+    for (const n of ['pointerup', 'touchend', 'click'] as const) addEventListener(n, () => this.resume());
   }
   start(): void {
     if (this.ctx) { this.resume(); return; }
     try {
       const c = (this.ctx = new AudioContext()), comp = c.createDynamicsCompressor();
       this.master = c.createGain(); this.master.gain.value = this.volume; this.master.connect(comp).connect(c.destination);
+      this.loopBus = c.createGain(); this.loopBus.connect(this.master);
       this.noise = c.createBuffer(1, c.sampleRate * 3, c.sampleRate); const d = this.noise.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
       // 店内のざわめき: 低いうなりと、人の声くらいの高さのゆれ
       this.hiss(260, 0.6, 0.02); const g = this.hiss(700, 0.9, 0.011), lfo = c.createOscillator(), amt = c.createGain();
@@ -62,7 +63,7 @@ export class Sound {
     const c = this.ctx, stop = this.loops.get(name);
     if (!on) { stop?.(); this.loops.delete(name); return; }
     if (stop || !c) return;
-    const out = c.createGain(); out.gain.setValueAtTime(0, c.currentTime); out.gain.linearRampToValueAtTime(1, c.currentTime + 0.08); out.connect(this.master);
+    const out = c.createGain(); out.gain.setValueAtTime(0, c.currentTime); out.gain.linearRampToValueAtTime(1, c.currentTime + 0.08); out.connect(this.loopBus);
     const nodes: (OscillatorNode | AudioBufferSourceNode)[] = [];
     const osc = (type: OscillatorType, f: number, vol: number) => { const o = c.createOscillator(), g = c.createGain(); o.type = type; o.frequency.value = f; g.gain.value = vol; o.connect(g).connect(out); o.start(); nodes.push(o); return g; };
     if (name === 'motor') { osc('sawtooth', 92, 0.05); osc('square', 184, 0.018); }
@@ -70,6 +71,8 @@ export class Sound {
     else { const s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain(); s.buffer = this.noise; s.loop = true; f.type = 'bandpass'; f.frequency.value = 900; f.Q.value = 2; g.gain.value = 0.16; s.connect(f).connect(g).connect(out); s.start(); nodes.push(s); }
     this.loops.set(name, () => { out.gain.setTargetAtTime(0, c.currentTime, 0.03); for (const o of nodes) o.stop(c.currentTime + 0.2); });
   }
+  /** 続き音をまとめて消す・戻す。台が 1 回だけ loop(名前, true) を呼んでいても、戻せば続きから鳴る */
+  muteLoops(on: boolean): void { if (this.ctx) this.loopBus.gain.setTargetAtTime(on ? 0 : 1, this.ctx.currentTime, 0.02); }
   stopLoops(): void { for (const k of [...this.loops.keys()]) this.loop(k, false); }
   /** 遠くの台の電子音をときどき鳴らす */
   update(): void {
