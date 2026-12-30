@@ -20,7 +20,8 @@ const DEG = [90, 210, 330];                   // 3 本の向き
 const OPEN = 0.5, SHUT = -0.22, HUG = 0.06;   // 爪の角度: 開く・閉じきる・景品を抱える
 
 type Phase = 'ready' | 'move' | 'aim' | 'down' | 'close' | 'up' | 'carry' | 'drop' | 'settle';
-type Toy = { id: PrizeId; node: TransformNode; body: PhysicsBody; half: number; fresh: boolean; got: number };
+/** fresh = 補充されてまだ落ち着いていない（取り出し口へ落ちても獲得にしない）、calm = 止まっている秒数 */
+type Toy = { id: PrizeId; node: TransformNode; body: PhysicsBody; half: number; fresh: boolean; calm: number; got: number };
 type Fate = 'none' | 'hold' | 'slip';
 const VIEW: Record<'ready' | 'tall' | 'low', PlayCamera> = {
   ready: { pos: [0.05, 1.86, -1.62], target: [0, 1.06, -0.03], w: 1.32, h: 1.1 },
@@ -66,17 +67,26 @@ export const createCrane: MachineFactory = ({ root, kit, wallet, sound, ui, phys
     quiet = true; for (let i = 0; i < 150; i++) physics.advance(STEP, () => {}); quiet = false; // 落ち着いた山から始める
     for (const v of toys) if (v.node.position.y < F) place(v, 5);
   }
+  /** 種類ごとに 1 つの当たり判定を使い回す */
+  const shapes = new Map<PrizeId, PhysicsShapeCapsule>();
+  function shapeOf(id: PrizeId, half: number): PhysicsShapeCapsule {
+    let s = shapes.get(id); if (!s) shapes.set(id, (s = new PhysicsShapeCapsule(new Vector3(0, R - half, 0), new Vector3(0, half - R, 0), R, scene))); return s;
+  }
+  /** 台の中でいちばん少ない種類から選ぶ */
+  function pick(): PrizeId {
+    const count = PLUSH_IDS.map((id) => toys.filter((v) => v.id === id && !v.got).length), min = Math.min(...count), few = PLUSH_IDS.filter((_, i) => count[i] === min); return few[Math.floor(Math.random() * few.length)];
+  }
   function addToy(i: number): void {
-    const id = PLUSH_IDS[(i + Math.floor(t * 7)) % PLUSH_IDS.length], node = kit.node('crane-toy', root), half = (PRIZES[id].size.h * SCALE) / 2; makePrize(kit, id, node, SCALE);
-    node.rotationQuaternion = Quaternion.Identity(); const v: Toy = { id, node, half, fresh: true, got: 0, body: null! }; spot(v, i);
-    v.body = group!.add(node, new PhysicsShapeCapsule(new Vector3(0, R - half, 0), new Vector3(0, half - R, 0), R, scene), { mass: 0.12, friction: 0.6, restitution: 0.08, linearDamping: 0.3, angularDamping: 2.5 }); toys.push(v);
+    const id = pick(), node = kit.node('crane-toy', root), half = (PRIZES[id].size.h * SCALE) / 2; makePrize(kit, id, node, SCALE);
+    node.rotationQuaternion = Quaternion.Identity(); const v: Toy = { id, node, half, fresh: true, calm: 0, got: 0, body: null! }; spot(v, i);
+    v.body = group!.add(node, shapeOf(id, half), { mass: 0.12, friction: 0.6, restitution: 0.08, linearDamping: 0.3, angularDamping: 2.5 }); toys.push(v);
   }
   /** 取り出し口を避けて、上から落とす場所を決める */
   function spot(v: Toy, i: number): void {
     let px: number, pz: number; do { px = (Math.random() - 0.5) * 1; pz = (Math.random() - 0.5) * 0.8; } while (inHole(px, pz, 0.13));
     v.node.position.set(px, F + 0.16 + (i % 8) * 0.1, pz); v.node.rotationQuaternion = Quaternion.RotationYawPitchRoll((Math.random() - 0.5) * 1.6, (Math.random() - 0.5) * 0.8, (Math.random() - 0.5) * 0.8);
   }
-  function place(v: Toy, i: number): void { spot(v, i); group!.teleport(v.body); v.fresh = true; }
+  function place(v: Toy, i: number): void { spot(v, i); group!.teleport(v.body); v.fresh = true; v.calm = 0; }
   /** 真上から見て、その場所にある景品の上面の高さ。なければ -Infinity。r は触れたとみなす広さ */
   function top(v: Toy, px: number, pz: number, r = R): number {
     const a = Vector3.Up().applyRotationQuaternion(v.node.rotationQuaternion!), p = v.node.position, dx = p.x - px, dz = p.z - pz, m = v.half - R, k = clamp(-(dx * a.x + dz * a.z) / (a.x * a.x + a.z * a.z + 1e-6), -m, m);
@@ -108,7 +118,7 @@ export const createCrane: MachineFactory = ({ root, kit, wallet, sound, ui, phys
       case 'up': if (y.go(TOP, 0.4, 0.7, dt)) { from = { x: x.p, z: z.p }; enter('carry'); } break;
       case 'carry': { const a = x.go(HOME.x, 0.42, 0.9, dt), b = z.go(HOME.z, 0.36, 0.8, dt); if (a && b && t > 0.3) enter('drop'); break; }
       case 'drop': if (t > 0.35) { wantAngle = OPEN; if (held) { held = null; play('button', 0.6, 0.7); } } if (t > 0.9) enter('settle'); break;
-      case 'settle': if (t > (fate === 'hold' && !won ? 2.5 : 0.5) || (won && t > 0.8)) finish(); break;
+      case 'settle': if (t > (fate === 'hold' && !target?.got ? 2.5 : won ? 0.8 : 0.5)) finish(); break; // 保持した景品が落ちるまでは待つ
     }
     if (phase !== 'move' && phase !== 'aim' && phase !== 'carry') x.a = z.a = 0;
     sway.step(x.a, z.a, dt); angle += clamp(wantAngle - angle, -dt * 2.2, dt * 2.2);
@@ -116,6 +126,7 @@ export const createCrane: MachineFactory = ({ root, kit, wallet, sound, ui, phys
     if (held) carry(held); if (phase === 'down' || phase === 'close' || phase === 'up') nudge();
     for (const v of [...toys]) {
       const p = v.node.position;
+      if (v.fresh) { v.calm = p.y > F && v.body.getLinearVelocity().length() < 0.15 ? v.calm + dt : 0; if (v.calm > 0.25) v.fresh = false; }
       if (v.got) { v.got += dt; if (v.got > 1.1) remove(v); }
       else if (v !== held && p.y < F - 0.06) { if (!v.fresh && inHole(p.x, p.z, 0.05)) award(v); else place(v, 5); } // 補充でこぼれた分は戻す
       else if (Math.abs(p.x) > IN.x + 0.1 || Math.abs(p.z) > IN.z + 0.1 || p.y > 2.2) place(v, 5);
@@ -132,7 +143,7 @@ export const createCrane: MachineFactory = ({ root, kit, wallet, sound, ui, phys
   /** つかむ瞬間に、結末を決める */
   function grab(): void {
     const { toy, d } = nearest(), h = hub.position; hint = ''; fate = 'none'; slipAt = 0.1 + Math.random() * 0.6;
-    if (toy && d < GRAB) { held = toy; const luck = LUCK * clamp((GRAB - d) / (GRAB - EXACT), 0, 1); fate = Math.random() < luck ? 'hold' : 'slip'; play('stop', 0.7, 1.2); return; }
+    if (toy && d < GRAB) { held = target = toy; toy.fresh = false; const luck = LUCK * clamp((GRAB - d) / (GRAB - EXACT), 0, 1); fate = Math.random() < luck ? 'hold' : 'slip'; play('stop', 0.7, 1.2); return; }
     play('stop', 0.4, 0.8); if (!toy || d > 0.19) return;
     const dx = toy.node.position.x - h.x, dz = toy.node.position.z - h.z; hint = Math.abs(dx) > Math.abs(dz) ? (dx > 0 ? '右' : '左') : dz > 0 ? '奥' : '手前'; // どちらへ寄せればよかったか
   }
@@ -161,7 +172,7 @@ export const createCrane: MachineFactory = ({ root, kit, wallet, sound, ui, phys
   function go(): void { enter('aim'); play('button'); }
   function finish(): void {
     // 保持が決まっていた景品が、途中で引っかかっても必ず渡す
-    if (fate === 'hold' && !won && target) { const v = target; award(v); remove(v); }
+    if (fate === 'hold' && target && !target.got) { const v = target; award(v); remove(v); }
     const lost = !won; enter('ready'); won = 0; target = null; if (!lost) return;
     if (fate === 'slip') { say('惜しい！', 'info', 1.2); play('lose'); } else if (hint) { say(`惜しい！ もう少し${hint}`, 'info', 1.6); play('lose'); } else { say('空ぶり…', 'lose', 1.1); play('lose'); }
   }
@@ -182,13 +193,13 @@ export const createCrane: MachineFactory = ({ root, kit, wallet, sound, ui, phys
     update(_dt: number, { held: keys, pressed }: MachineInput) {
       if (phase === 'ready') {
         if (pressed.ok) {
-          if (wallet.spend(COST)) { sound.play('coin'); sound.play('start', 0.6); time = TIME; lastTick = 0; won = 0; target = null; fate = 'none'; for (const v of toys) v.fresh = false; wantAngle = OPEN; enter('move'); }
+          if (wallet.spend(COST)) { sound.play('coin'); sound.play('start', 0.6); time = TIME; lastTick = 0; won = 0; target = null; fate = 'none'; wantAngle = OPEN; enter('move'); }
           else { ui.toast('メダルが足りません。入口側の両替機で補充できます'); sound.play('lose'); }
         } else if (pressed.left || pressed.right || pressed.up || pressed.down) ui.toast('決定を押すと始まります', 1.4);
       } else if (phase === 'move' && pressed.ok) go();
       dirX = (keys.right ? 1 : 0) - (keys.left ? 1 : 0); dirZ = (keys.up ? 1 : 0) - (keys.down ? 1 : 0); show();
     },
-    fixedUpdate(step: number) { tick(step); if (held) target = held; },
+    fixedUpdate: tick,
     exit() {
       if (phase === 'move' || phase === 'aim') { wallet.earn(COST); ui.toast(`${COST} 枚を返しました`); }
       else if (phase !== 'ready') { quiet = true; for (let i = 0; i < 1200 && (phase as Phase) !== 'ready'; i++) physics.advance(STEP, machine.fixedUpdate); quiet = false; } // 残りを一気に進めて、結果を決める

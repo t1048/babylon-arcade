@@ -23,7 +23,8 @@ const LINEUP: readonly [PrizeId, number][] = [['robot', 1], ['candy', 0.95], ['c
 const FLAT = Quaternion.RotationAxis(Vector3.Up(), Math.PI / 2).multiply(Quaternion.RotationAxis(Vector3.Right(), Math.PI / 2));
 
 type Phase = 'ready' | 'x' | 'waitZ' | 'z' | 'aim' | 'down' | 'grip' | 'up' | 'top' | 'home' | 'settle';
-interface Prize { id: PrizeId; node: TransformNode; body: PhysicsBody; half: Vector3; got: boolean }
+/** gone = 獲得してからの秒数 */
+interface Prize { id: PrizeId; node: TransformNode; body: PhysicsBody; half: Vector3; got: boolean; gone: number }
 const VIEW: Record<'x' | 'z' | 'low', PlayCamera> = {
   x: { pos: [0, 1.68, -1.75], target: [0, 1.22, 0], w: 1.2, h: 0.92 },
   z: { pos: [0.85, 1.8, -1.45], target: [0, 1.2, 0], w: 1.15, h: 0.92 },
@@ -81,13 +82,14 @@ export const createUfo: MachineFactory = ({ root, kit, wallet, sound, ui, physic
   function mask(s: PhysicsShape, member: number, hits: number): void { s.filterMembershipMask = member; s.filterCollideMask = hits; }
   /** 爪を動かす力。dir は 1 で開く、-1 で閉じる */
   function motor(dir: 1 | -1, force: number): void { for (const a of arms) { a.joint!.setAxisMotorTarget(Ax.ANGULAR_X, a.s * dir * 2.4); a.joint!.setAxisMotorMaxForce(Ax.ANGULAR_X, force); } }
+  const shapes = new Map<PrizeId, PhysicsShapeBox>();
   /** 次の箱を棒の上に置く。shift は奥への寄せ（端が落ちやすくなる） */
   function put(shift = 0): void {
     if (prize) { group!.remove(prize.body); prize.node.dispose(); }
     const [id, k] = LINEUP[next++ % LINEUP.length], { w, h, d } = PRIZES[id].size, node = kit.node('ufo-box', root), size = new Vector3(w * k, h * k, d * k); makePrize(kit, id, node, k);
     node.rotationQuaternion = FLAT.clone(); node.position.set(0.1, BAR_TOP + size.z / 2 + 0.004, shift);
-    const shape = new PhysicsShapeBox(Vector3.Zero(), Quaternion.Identity(), size, scene); mask(shape, 1, 0xff);
-    prize = { id, node, half: size.scale(0.5), got: false, body: group!.add(node, shape, { mass: BOX_MASS, friction: 0.45, restitution: 0.02, linearDamping: 0.1, angularDamping: 0.6 }) }; stuck = plays = 0;
+    let shape = shapes.get(id); if (!shape) { shapes.set(id, (shape = new PhysicsShapeBox(Vector3.Zero(), Quaternion.Identity(), size, scene))); mask(shape, 1, 0xff); } // 種類ごとに使い回す
+    prize = { id, node, half: size.scale(0.5), got: false, gone: 0, body: group!.add(node, shape, { mass: BOX_MASS, friction: 0.45, restitution: 0.02, linearDamping: 0.1, angularDamping: 0.6 }) }; stuck = plays = 0;
   }
   /** 真上から見て、その場所の箱の上面の高さ。箱がなければ null */
   function boxTop(px: number, pz: number): number | null {
@@ -110,10 +112,11 @@ export const createUfo: MachineFactory = ({ root, kit, wallet, sound, ui, physic
   function tick(dt: number): void {
     t += dt; let p = prize!;
     switch (phase) {
+      case 'ready': if (p.got && (p.gone += dt) > 1.2) put(); break; // 待っている間に落ちた箱。次の箱を置くまで始められない
       case 'x': x.drive(hold ? 1 : 0, 0.3, 1.6, HOME.x, RANGE.x, dt); break;
       case 'waitZ': x.drive(0, 0.3, 1.6, HOME.x, RANGE.x, dt); break;
-      case 'z': z.drive(hold ? 1 : 0, 0.24, 1.4, HOME.z, RANGE.z, dt); break;
-      case 'aim': z.drive(0, 0.24, 1.4, HOME.z, RANGE.z, dt); if (t > 0.6) { before.p.copyFrom(p.node.position); before.q.copyFrom(p.node.rotationQuaternion!); lowest = LOW; aimed = z.p - p.node.position.z; enter('down'); play('start', 0.6, 0.8); } break;
+      case 'z': x.drive(0, 0.3, 1.6, HOME.x, RANGE.x, dt); z.drive(hold ? 1 : 0, 0.24, 1.4, HOME.z, RANGE.z, dt); break;
+      case 'aim': x.drive(0, 0.3, 1.6, HOME.x, RANGE.x, dt); z.drive(0, 0.24, 1.4, HOME.z, RANGE.z, dt); if (t > 0.6) { before.p.copyFrom(p.node.position); before.q.copyFrom(p.node.rotationQuaternion!); lowest = LOW; aimed = z.p - p.node.position.z; enter('down'); play('start', 0.6, 0.8); } break;
       case 'down': {
         const stop = stopHeight(); if (stop > lowest) lowest = stop;
         if (y.p <= lowest || y.go(lowest, 0.42, 1.2, dt)) { if (lowest > LOW) play('tick', 1.4, 0.5); y.stop(); motor(-1, GRIP); play('stop', 0.35, 1.3); enter('grip'); } break;
@@ -130,7 +133,11 @@ export const createUfo: MachineFactory = ({ root, kit, wallet, sound, ui, physic
     p = prize!; // 置き直したばかりかもしれない
     // 箱の動き: 落ちたら、その場で 1 回だけ獲得にする
     const vy = p.body.getLinearVelocity().y;
-    if (!p.got && p.node.position.y < BAR.y - 0.12) { p.got = true; wallet.addPrize(p.id); ui.big(`${PRIZES[p.id].name} ゲット！`, 'jackpot', 2.4); play('jackpot'); }
+    if (!p.got && p.node.position.y < BAR.y - 0.12) {
+      p.got = true; wallet.addPrize(p.id); ui.big(`${PRIZES[p.id].name} ゲット！`, 'jackpot', 2.4); play('jackpot');
+      // 降りる前に落ちたら、この回の代金は返して爪を戻す
+      if (phase === 'x' || phase === 'waitZ' || phase === 'z' || phase === 'aim') { wallet.earn(COST); ui.toast(`箱が落ちたので ${COST} 枚を返しました`); enter('home'); }
+    }
     if (vy < -0.25) falling = true; else if (falling && vy > -0.05) { falling = false; play('drop', 0.8); }
   }
   /** 1 回の終わり。どれだけずれたかを伝え、必要なら箱を置き直す */
@@ -158,7 +165,7 @@ export const createUfo: MachineFactory = ({ root, kit, wallet, sound, ui, physic
     marker.set(on, p.x, p.z, boxTop(p.x, p.z) ?? bar, p.y);
     machine.camera = phase === 'waitZ' || phase === 'z' || phase === 'aim' ? follow(VIEW.z, 0.4) : phase === 'ready' || phase === 'x' ? { ...VIEW.x, pos: [x.p, 1.68, -1.75], target: [x.p * 0.4, 1.22, 0] } : follow(VIEW.low, 0.8); // 横を決める間は爪の真後ろから見て、箱と重なればまっすぐになる
     const text: Partial<Record<Phase, string>> = { ready: `→ を押している間だけ横へ動く（1 回 ${COST} 枚）`, x: '離すと横の位置が決まる', waitZ: '次は ↑ を押している間だけ奥へ', z: '離すと爪が降りる', aim: '降ります', down: '降ります', grip: 'つかむ！', up: slipped ? '力が抜けた…' : '持ち上げる！' };
-    ui.status(text[phase] ?? (prize?.got ? '景品は店の棚に並びます' : '戻ります')); ui.okLabel(phase === 'waitZ' || phase === 'z' ? '奥へ' : '横へ');
+    ui.status((phase === 'ready' && prize?.got ? '次の箱を置きます…' : text[phase]) ?? (prize?.got ? '景品は店の棚に並びます' : '戻ります')); ui.okLabel(phase === 'waitZ' || phase === 'z' ? '奥へ' : '横へ');
     sound.loop('motor', !quiet && (phase === 'x' || phase === 'z' || phase === 'down' || phase === 'up' || phase === 'home'));
   }
 
@@ -167,11 +174,13 @@ export const createUfo: MachineFactory = ({ root, kit, wallet, sound, ui, physic
     help: [['→', '押す間だけ横へ'], ['↑', '押す間だけ奥へ'], ['決定', '長押しでも動く']] as const,
     enter() { if (group) group.thaw(); else setup(); show(); },
     update(_dt: number, { held, pressed }: MachineInput) {
-      if (phase === 'ready' && (pressed.right || pressed.ok)) {
+      if (phase === 'ready' && !prize!.got && (pressed.right || pressed.ok)) {
         if (wallet.spend(COST)) { sound.play('coin'); touched = slipped = false; enter('x'); } else { ui.toast('メダルが足りません。入口側の両替機で補充できます'); sound.play('lose'); }
-      } else if (phase === 'waitZ' && (pressed.up || pressed.ok)) enter('z');
+      }
+      // 横を先に確定する。↑ は先に押してあっても効く（指を滑らせたとき）。決定は押し直しが要る
       if (phase === 'x') { hold = held.right || held.ok; if (!hold) { enter('waitZ'); sound.play('button'); } }
-      else if (phase === 'z') { hold = held.up || held.ok; if (!hold) { enter('aim'); sound.play('button'); } }
+      if (phase === 'waitZ' && (held.up || pressed.ok)) enter('z');
+      if (phase === 'z') { hold = held.up || held.ok; if (!hold) { enter('aim'); sound.play('button'); } }
       show();
     },
     fixedUpdate(step: number) {
