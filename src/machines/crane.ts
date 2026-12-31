@@ -16,14 +16,14 @@ const HOME = { x: -0.44, z: -0.32 }, RANGE = { x: 0.54, z: 0.43 }, TOP = 1.56;
 const SCALE = 0.95, REACH = 0.215;           // ぬいぐるみの倍率と、爪の付け根から先まで
 const FINGER: readonly Point[] = [[0, 0], [0.095, -0.055], [0.09, -0.16], [0.035, -0.21]];
 const DEG = [90, 210, 330], PIVOT = 0.025, WIDE = 0.026; // 3 本の向き、中心から継ぎ目まで、爪の幅
-const OPEN = 0.18, SHUT = -0.3;              // 爪の角度の限り。開きが小さいほど、ねらいのずれに厳しい
-/** 閉じる力（N·m）。GRIP = つかんで持ち上げる間、LOOSE = 持ち上げきった後。難しさはこの 2 つと FRICTION で決まる */
-const GRIP = 0.3, LOOSE = 0.1, FRICTION = 0.2;
-const TOY_MASS = 0.12, SLACK = 0.012;        // SLACK = 爪が景品に乗ってワイヤーがこれだけ緩んだら、下ろすのをやめる
+const OPEN = 0.18, SHUT = -0.14;             // 爪の角度の限り。開きが小さいほど、ねらいのずれに厳しい。閉じきっても先にすき間が残り、ここから滑り落ちる
+/** 閉じる力（N·m）。GRIP = つかんで持ち上げる間、LOOSE = 持ち上げきった後。難しさはこの 2 つと FRICTION・SHUT で決まる */
+const GRIP = 0.3, LOOSE = 0.03, FRICTION = 0.2;
+const TOY_MASS = 0.12, CHICK = 2.6, SLACK = 0.012; // CHICK = まるくて落ちにくいひよこを重くする倍率。SLACK = 爪が景品に乗ってワイヤーがこれだけ緩んだら、下ろすのをやめる
 /** ぬいぐるみの当たり判定: 頭・胴・足・耳の球 [x, y, z, 半径]。左右対称の物は片側だけ書く。見た目（prizes.ts）と同じ場所 */
 type Ball = readonly [number, number, number, number];
 const BODY: readonly Ball[] = [[0, -0.06, 0, 0.077], [0, 0.055, 0, 0.082], [0.055, -0.115, -0.04, 0.03]];
-const EARS: Partial<Record<PrizeId, readonly Ball[]>> = { bear: [[0.065, 0.115, 0, 0.028]], rabbit: [[0.035, 0.125, 0.01, 0.022], [0.035, 0.165, 0.01, 0.02]], cat: [[0.052, 0.125, 0, 0.024]], frog: [[0.05, 0.12, -0.02, 0.031]] };
+const EARS: Partial<Record<PrizeId, readonly Ball[]>> = { bear: [[0.065, 0.115, 0, 0.028]], rabbit: [[0.035, 0.125, 0.01, 0.022], [0.035, 0.165, 0.01, 0.02]], cat: [[0.052, 0.125, 0, 0.024]], frog: [[0.05, 0.12, -0.02, 0.031]], penguin: [[0.085, -0.04, -0.01, 0.022]] };
 const ballsOf = (id: PrizeId): Ball[] => (id === 'chick' ? ([[0, -0.01, 0, 0.1], [0.04, -0.1, -0.03, 0.024]] as Ball[]) : [...BODY, ...(EARS[id] ?? [])]).flatMap(([x, y, z, r]) => (x ? [[x, y, z, r], [-x, y, z, r]] as Ball[] : [[x, y, z, r] as Ball])).map(([x, y, z, r]) => [x * SCALE, y * SCALE, z * SCALE, r * SCALE]);
 
 type Phase = 'ready' | 'move' | 'aim' | 'down' | 'close' | 'up' | 'carry' | 'drop' | 'settle';
@@ -114,8 +114,8 @@ export const createCrane: MachineFactory = ({ root, kit, wallet, sound, ui, phys
   function addToy(i: number): void {
     const id = pick(), node = kit.node('crane-toy', root); makePrize(kit, id, node, SCALE);
     node.rotationQuaternion = Quaternion.Identity(); const v: Toy = { id, node, balls: ballsOf(id), fresh: true, calm: 0, got: 0, body: null!, start: new Vector3() }; spot(v, i);
-    v.body = group!.add(node, shapeOf(id), { mass: TOY_MASS, friction: 0.5, restitution: 0.05, linearDamping: 0.3, angularDamping: 1.5 });
-    const m = v.body.computeMassProperties(), k = TOY_MASS / (m.mass || TOY_MASS); v.body.setMassProperties({ ...m, mass: TOY_MASS, inertia: m.inertia!.scale(k) }); toys.push(v); // 回りやすさも重さに合わせる
+    v.body = group!.add(node, shapeOf(id), { mass: TOY_MASS * (id === 'chick' ? CHICK : 1), friction: 0.5, restitution: 0.05, linearDamping: 0.3, angularDamping: 1.5 });
+    toys.push(v);
   }
   /** 取り出し口を避けて、上から落とす場所を決める */
   function spot(v: Toy, i: number): void {
@@ -168,13 +168,18 @@ export const createCrane: MachineFactory = ({ root, kit, wallet, sound, ui, phys
   }
   /** 決定か時間切れ。ここから先は返金しない */
   function go(): void { enter('aim'); play('button'); }
+  /** 仕切りの線に、どれかの球が重なり、縁の高さより上で止まっているか（外の山に乗っただけの物は含めない） */
+  function onWall(v: Toy): boolean {
+    const o = v.node.position; if (o.y < F + WALL) return false;
+    return v.balls.some(([bx, by, bz, r]) => { const c = new Vector3(bx, by, bz).applyRotationQuaternion(v.node.rotationQuaternion!), px = o.x + c.x, pz = o.z + c.z; return o.y + c.y > F + WALL && o.y + c.y - r < F + WALL + 0.03 && Math.min(Math.hypot(px - HOLE.x, Math.max(0, pz - HOLE.z)), Math.hypot(pz - HOLE.z, Math.max(0, px - HOLE.x))) < r; });
+  }
   /** 1 回の終わり。取れなかったときは、起きたことを伝える */
   function finish(): void {
     const lost = !won, v = best; enter('ready'); won = 0; best = null; if (!lost) return; play('lose');
     const far = (p: Vector3) => Math.hypot(p.x - HOME.x, p.z - HOME.z), wide = Math.hypot(off.x, off.z);
     const side = wide < 0.04 ? '' : Math.abs(off.x) > Math.abs(off.z) ? (off.x > 0 ? '右' : '左') : off.z > 0 ? '奥' : '手前'; // どちらへ寄せればよかったか
     const moved = Math.max(0, ...toys.map((o) => (o.fresh ? 0 : Vector3.Distance(o.start, o.node.position))));
-    if (v && v.node.position.y > F + WALL && far(v.node.position) < 0.36) say('仕切りの上！ あと少し', 'win', 1.6);
+    if (v && onWall(v)) say('仕切りの上！ あと少し', 'win', 1.6);
     else if (v && far(v.start) - far(v.node.position) > 0.06) say('すべったけど、近づいた！', 'info', 1.5);
     else if (v) say(side ? `すべった… まん中はもう少し${side}` : '持ち上がったのに、すべった', 'info', 1.6);
     else if (moved > 0.02) say(side && wide < 0.19 ? `動いただけ… もう少し${side}` : '動いただけ… 次の手は？', 'info', 1.5);
@@ -192,7 +197,7 @@ export const createCrane: MachineFactory = ({ root, kit, wallet, sound, ui, phys
   const machine = {
     id: 'crane' as const, name: 'クレーン', size: { w: 1.4, d: 1.2 }, physics: true, camera: VIEW.ready,
     help: [['決定', '始める・おろす'], ['十字キー', '爪を動かす']] as const,
-    guide: ['頭と胴の間、体のまん中の真上でおろす', '5cm 以上ずれると、ぐっと取りにくくなる', 'うさぎとペンギンは持ちやすく、ひよこは難しい', 'ガラスぎわの子は爪が入りにくい。後まわしに', 'すべっても近づけばよい。近い子ほど次が楽になる'],
+    guide: ['頭と胴の間、体のまん中の真上でおろす', 'ずれるほど取りにくい。8cm で半分以下になる', 'うさぎとペンギンは持ちやすく、ねこは難しい', 'ガラスぎわの子は爪が入りにくい。後まわしに', 'すべっても近づけばよい。近い子ほど次が楽になる'],
     enter() { if (group) group.thaw(); else setup(); show(); },
     update(_dt: number, { held: keys, pressed }: MachineInput) {
       if (phase === 'ready') {
