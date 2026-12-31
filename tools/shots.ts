@@ -2,7 +2,7 @@
  *  3 つの画面サイズを同時に開き、店内と各台を撮る（docs/screenshots/<サイズ>-<台>-<場面>.png）。
  *  コンソールのエラーか、ボタンの重なり・はみ出しが 1 件でもあれば終了 1 */
 import { chromium, type BrowserContextOptions } from 'playwright-core';
-const URL = process.env.SHOTS_URL ?? 'http://localhost:5185/', OUT = 'docs/screenshots/', ALL = ['slot', 'pusher', 'ufo', 'crane', 'roulette'], only = process.argv.slice(2), ids = only.length ? only : ALL;
+const URL = process.env.SHOTS_URL ?? 'http://localhost:5185/', OUT = 'docs/screenshots/', ALL = ['slot', 'pusher', 'ufo', 'crane', 'roulette', 'sweets'], only = process.argv.slice(2), ids = only.length ? only : ALL;
 const unknown = ids.filter((i) => !ALL.includes(i)); if (unknown.length) { console.error(`知らない台: ${unknown.join(', ')}（${ALL.join(' / ')}）`); process.exit(1); }
 const phone = (width: number, height: number): BrowserContextOptions => ({ viewport: { width, height }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
 const SIZES: [string, BrowserContextOptions][] = [['pc', { viewport: { width: 1280, height: 720 } }], ['tate', phone(390, 844)], ['yoko', phone(844, 390)]];
