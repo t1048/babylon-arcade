@@ -7,7 +7,7 @@ import type { DynamicTexture } from '@babylonjs/core/Materials/Textures/dynamicT
 import { Color3 } from '@babylonjs/core/Maths/math.color';
 import { Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { FONT, drawSign, type Kit } from './kit.ts';
-import { PRIZES, PRIZE_IDS, makePrize } from './prizes.ts';
+import { PRIZES, PRIZE_IDS, SWEET_IDS, makePrize } from './prizes.ts';
 import type { Rect } from '../player.ts';
 import type { Wallet } from '../wallet.ts';
 import type { MachineId } from '../machines/machine.ts';
@@ -16,14 +16,19 @@ export const ROOM = { x: 7.4, z: 5.2, h: 3.4 };
 /** 台の中心。ゆるい弧に並べる。最大の大きさは 1 台あたり幅 2.4・奥行き 1.6 */
 export const SPOTS: Record<MachineId, { x: number; z: number }> = {
   slot: { x: -5.3, z: 0.9 }, ufo: { x: -2.6, z: 3.0 }, pusher: { x: 0, z: 3.5 }, crane: { x: 2.6, z: 3.0 }, roulette: { x: 5.2, z: 0.9 },
+  sweets: { x: 0, z: -0.35 }, // 店の中央。四方から遊べる
 };
 export const EXCHANGE = { x: -6.95, z: -2.4 };
 const SHELF = { x: 7.05, z: -2.5 };
 
+/** 棚の段ごとの景品と、列の横の位置 */
+const OTHERS = PRIZE_IDS.filter((id) => !SWEET_IDS.includes(id)), ROWS = [OTHERS.slice(0, 5), OTHERS.slice(5), SWEET_IDS];
+const colX = (row: number, i: number) => (i - (ROWS[row].length - 1) / 2) * (2.9 / ROWS[row].length);
+
 export class Hall {
   /** 台以外の当たり */
   walls: Rect[] = [{ x: EXCHANGE.x, z: EXCHANGE.z, w: 0.8, d: 1 }, { x: SHELF.x, z: SHELF.z, w: 0.7, d: 3 }];
-  private kit: Kit; private wallet: Wallet; private shown: InstancedMesh[] = []; private shelf; private labels;
+  private kit: Kit; private wallet: Wallet; private shown: InstancedMesh[] = []; private shelf; private labels; private waiting = false;
 
   constructor(kit: Kit, wallet: Wallet) {
     this.kit = kit; this.wallet = wallet; const s = kit.scene;
@@ -67,25 +72,27 @@ export class Hall {
     kit.box(e, [0.9, 1.8, 0.7], [0, 0.9, 0], '#ffc928'); kit.box(e, [0.74, 0.5, 0.04], [0, 0.55, -0.35], '#7a4a00'); kit.box(e, [0.5, 0.12, 0.2], [0, 0.42, -0.4], '#d8dde8'); kit.box(e, [0.3, 0.03, 0.03], [0, 1.0, -0.36], '#1a1420');
     kit.sign(e, 0.8, 0.3, [0, 1.6, -0.356], 'メダル両替', '#ffffff', '#c2185b'); kit.sign(e, 0.7, 0.3, [0, 1.24, -0.356], '10枚未満なら\n無料で100枚に', '#3a1700', '#fff3b0');
 
-    // 景品棚（右の壁。正面は -x）。2 段 × 5 列
+    // 景品棚（右の壁。正面は -x）。上の 2 段は 5 列、いちばん下はお菓子
     const sh = (this.shelf = kit.node('shelf', null, [SHELF.x, 0, SHELF.z])); sh.rotation.y = Math.PI / 2; const f = kit.node('frame', sh);
     kit.box(f, [3, 2.05, 0.04], [0, 1.02, 0.3], '#fff0d8'); for (const x of [-1.5, 1.5]) kit.box(f, [0.05, 2.05, 0.62], [x, 1.02, 0], '#a9713a');
-    for (const y of [0.62, 1.3, 2.04]) kit.box(f, [3, 0.05, 0.62], [0, y, 0], '#a9713a'); kit.box(f, [2.95, 0.6, 0.56], [0, 0.3, 0], '#8a5a2c');
+    for (const y of [0.62, 1.3, 2.04]) kit.box(f, [3, 0.05, 0.62], [0, y, 0], '#a9713a'); kit.box(f, [2.95, 0.14, 0.56], [0, 0.07, 0], '#8a5a2c');
     kit.sign(f, 1.8, 0.3, [0, 2.22, -0.2], 'あなたの景品', '#ffe14d', '#1f5fae');
-    this.labels = [0, 1].map((row) => kit.panel(sh, 2.9, 0.12, [0, row ? 0.585 : 1.265, -0.325], () => {}, 420));
+    this.labels = [1.265, 0.585, 0.08].map((y) => kit.panel(sh, 2.9, 0.12, [0, y, -0.325], () => {}, 420));
     kit.merge(b); kit.merge(f); this.refresh();
-    wallet.onChange((k) => { if (k === 'prizes') this.refresh(); });
+    wallet.onChange((k) => { if (k !== 'prizes' || this.waiting) return; this.waiting = true; queueMicrotask(() => { this.waiting = false; this.refresh(); }); }); // 続けて取れても並べ直しは 1 回
   }
   /** 棚の中身を今の景品に合わせる。同じ物は 3 個まで並べ、数は札に書く */
   private refresh(): void {
     for (const m of this.shown) m.dispose(); this.shown = [];
-    PRIZE_IDS.forEach((id, i) => {
+    ROWS[0].concat(ROWS[1]).forEach((id, i) => {
       const n = this.wallet.prizes[id] ?? 0, x = ((i % 5) - 2) * 0.58, top = i < 5 ? 1.325 : 0.645, { h, w } = PRIZES[id].size;
       for (let k = 0; k < Math.min(3, n); k++) { const m = makePrize(this.kit, id, this.shelf); const side = n === 1 ? 0 : (k - (Math.min(3, n) - 1) / 2) * Math.min(0.17, w * 0.8); m.position.set(x + side, top + h / 2, k === 1 ? -0.14 : 0.08); this.shown.push(m); }
     });
+    // お菓子は小さいので 6 個まで、2 列に並べる。缶は大きいので、段からはみ出さない間隔で 3 個まで
+    ROWS[2].forEach((id, i) => { const can = id === 'cookie', scale = can ? 1 : 1.3, n = Math.min(can ? 3 : 6, this.wallet.prizes[id] ?? 0), { w, h } = PRIZES[id].size; for (let k = 0; k < n; k++) { const m = makePrize(this.kit, id, this.shelf, scale); m.position.set(colX(2, i) + ((k % 3) - 1) * w * (can ? 1.03 : 1.45), 0.14 + (h * scale) / 2, k < 3 ? -0.16 : -0.02); this.shown.push(m); } });
     this.labels.forEach((l, row) => l.redraw((g, w, h) => {
       drawSign(g, w, h, '', '#a9713a', '#fff8e8'); g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = `800 ${h * 0.52}px ${FONT}`;
-      PRIZE_IDS.slice(row * 5, row * 5 + 5).forEach((id, i) => { const n = this.wallet.prizes[id] ?? 0; g.fillStyle = n ? '#3a1700' : '#b09a80'; g.fillText(n ? `${PRIZES[id].name} ×${n}` : '？？？', (w * (0.5 + ((i - 2) * 0.58) / 2.9)), h / 2, w * 0.19); });
+      ROWS[row].forEach((id, i) => { const n = this.wallet.prizes[id] ?? 0; g.fillStyle = n ? '#3a1700' : '#b09a80'; g.fillText(n ? `${PRIZES[id].name} ×${n}` : '？？？', w * (0.5 + colX(row, i) / 2.9), h / 2, (w * 0.95) / ROWS[row].length); });
     }));
   }
 }

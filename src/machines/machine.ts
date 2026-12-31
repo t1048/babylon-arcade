@@ -14,7 +14,7 @@ import type { Physics } from '../physics.ts';
 import type { MachineInput } from '../input.ts';
 export type { MachineInput };
 
-export type MachineId = 'slot' | 'pusher' | 'ufo' | 'crane' | 'roulette';
+export type MachineId = 'slot' | 'pusher' | 'ufo' | 'crane' | 'roulette' | 'sweets';
 export type V3 = [number, number, number];
 /** [キー, 働き]。例: ['← →', '動かす']。3〜4 個までの短い言葉にする（スマホの縦で 2 行に収める） */
 export type HelpLine = readonly [string, string];
@@ -44,12 +44,16 @@ export interface Machine {
   readonly guideFirst?: boolean;
   /** 当たり判定の幅と奥行き。中心は root。hall.ts の SPOTS の最大の大きさを超えない */
   readonly size: { w: number; d: number };
+  /** 四角でない台の、歩く人への当たり。中心が root の矩形を重ねる。省くと size の 1 つ */
+  readonly walls?: readonly { w: number; d: number }[];
+  /** 遊べる面の数。省くと正面（-z）だけ。4 なら、面 k は正面を真上から見て時計回りに 90 度 × k 回した側で、size は w = d にする */
+  readonly sides?: number;
   /** 毎フレーム読む。遊んでいる間に書き換えると、カメラがなめらかに追う（爪を追う、結果を見せるなど） */
   camera: PlayCamera;
   /** true なら、main が Havok を読み込んでから enter() を呼び、遊んでいる間だけ物理を進める */
   readonly physics?: boolean;
-  /** 遊び始め。物理の台は 1 回目に体を作り、2 回目からは group.thaw() */
-  enter(): void;
+  /** 遊び始め。side は選ばれた面（sides を省いた台では 0）。camera は、どの面でも正面を -z とした座標で書く（main が面に合わせて回す）。物理の台は 1 回目に体を作り、2 回目からは group.thaw() */
+  enter(side: number): void;
   /** 遊んでいる間だけ毎フレーム。dt は秒（最大 0.05）。
    *  input.pressed は押したフレームだけ、input.held は押している間 true。ごく短いタップでも両方が 1 フレームは true になる。
    *  「離したら確定」は、前に押されていて held が false になったことで判断する。

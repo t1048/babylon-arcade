@@ -38,6 +38,13 @@ function build(kit: Kit, id: PrizeId): Mesh {
     case 'candy': carton('#ff5fa0', '#fff2b0'); ['#36c5f0', '#ffd21f', '#5fd35f'].forEach((c, i) => ball(0.07, (i - 1) * 0.085, 0, -d / 2, c, 1, 1, 0.25)); break;
     case 'figure': carton('#6b35b8', '#ff9ad5'); kit.box(n, [0.13, 0.18, 0.012], [0, 0, -d / 2], '#ffe8f5'); ball(0.06, 0, 0.045, -d / 2, '#ffcfa5', 1, 1, 0.4); ball(0.075, 0, 0.056, -d / 2 + 0.006, '#4a2a8a', 1, 1, 0.3); kit.cyl(n, 0.09, 0.1, [0, -0.035, -d / 2], '#ff4f8a', 'lit', { top: 0.02, sides: 8 }).scaling.z = 0.3; break;
     case 'car': carton('#e23b2e', '#ffffff'); kit.box(n, [0.18, 0.04, 0.012], [0, -0.01, -d / 2], '#36c5f0'); kit.box(n, [0.09, 0.035, 0.012], [0, 0.025, -d / 2], '#bfefff'); both((s) => ball(0.042, s * 0.05, -0.035, -d / 2, '#1a1420', 1, 1, 0.4)); break;
+    // お菓子すくいの小さい景品。数が多いので、面の少ない形にする
+    case 'ame': ball(h, 0, 0, 0, '#ff3d6e'); both((s) => { kit.cyl(n, 0.034, 0.022, [s * 0.034, 0, 0], '#ffd0dd', 'lit', { top: 0.006, sides: 6 }).rotation.z = (s * Math.PI) / 2; }); kit.cyl(n, h * 1.03, 0.01, [0, 0, 0], '#ffffff', 'lit', { sides: 10 }).rotation.z = Math.PI / 2; break;
+    case 'choco': kit.box(n, [w, h * 0.8, d], [0, 0, 0], '#6a3417'); kit.box(n, [w * 0.55, h, d + 0.002], [-w * 0.225, 0, 0], '#ffc928'); kit.box(n, [w * 0.08, h * 1.02, d + 0.003], [w * 0.05, 0, 0], '#e0202a'); break;
+    case 'gum': kit.box(n, [w, h, d], [0, 0, 0], '#2fc46a'); kit.box(n, [w * 0.16, h + 0.002, d + 0.002], [-w * 0.42, 0, 0], '#e8f0f5'); kit.box(n, [w * 0.3, h + 0.002, d + 0.002], [w * 0.05, 0, 0], '#fff3b0'); break;
+    case 'ramune': kit.cyl(n, w, h * 0.74, [0, -h * 0.13, 0], '#39b8f5', 'lit', { sides: 10 }); kit.cyl(n, w * 1.02, h * 0.26, [0, -h * 0.14, 0], '#ffffff', 'lit', { sides: 10 }); kit.cyl(n, w * 0.8, h * 0.26, [0, h * 0.37, 0], '#ff5fa8', 'lit', { sides: 10 }); break;
+    case 'caramel': kit.box(n, [w, h, d], [0, 0, 0], '#ff9a1f'); kit.box(n, [w * 0.4, h + 0.002, d + 0.002], [0, 0, 0], '#fff0c8'); break;
+    case 'cookie': kit.cyl(n, w, h, [0, 0, 0], '#7b3fe0', 'lit', { sides: 24 }); kit.cyl(n, w * 1.02, h * 0.24, [0, h * 0.36, 0], '#ffd21f', 'lit', { sides: 24 }); kit.cyl(n, w * 0.8, 0.004, [0, h / 2, 0], '#fff0d8', 'lit', { sides: 20 }); for (let i = 0; i < 5; i++) kit.cyl(n, 0.034, 0.006, [Math.cos(i * 1.257) * 0.034, h / 2 + 0.002, Math.sin(i * 1.257) * 0.034], '#c47a35', 'lit', { sides: 8 }); break;
   }
   /** 帯の付いた箱 */
   function carton(main: string, band: string): void {
