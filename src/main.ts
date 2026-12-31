@@ -63,7 +63,9 @@ function firstTime(id: string): boolean {
 function begin(m: Machine): void { ui.setPlaying(true); ui.guide(m.name, m.guide); ui.help(m.name, m.help); m.enter(); }
 function leave(): void {
   if (state !== 'play' || !current) return;
-  if (!settled) current.m.exit(); settled = null; sound.stopLoops(); state = 'walk'; setInput(); ui.setPlaying(false); player.stop(); if (wasLocked && !paused) input.lock();
+  if (!settled) current.m.exit(); settled = null; sound.stopLoops(); state = 'walk';
+  if (ui.closeGuide()) { paused = false; sound.muteLoops(false); } // 攻略を開いたままページを離れたとき
+  setInput(); ui.setPlaying(false); player.stop(); if (wasLocked && !paused) input.lock();
 }
 /** 裏に回ったまま破棄されると pagehide が来ないので、裏に回った時点で精算する。戻ったら同じ台の始めから続ける */
 function onVisibility(): void {

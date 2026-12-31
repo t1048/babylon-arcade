@@ -77,6 +77,8 @@ export class Ui {
   prompt(text: string): void { if (text === this.promptText) return; this.promptText = text; const e = this.el('prompt'); e.hidden = !text; e.textContent = text; const k = document.createElement('kbd'); k.textContent = 'E'; e.append(k); }
   stick(s: Input['stick']): void { const e = this.el('stick'); e.hidden = !s; if (s) { e.style.left = s.x + 'px'; e.style.top = s.y + 'px'; (e.firstElementChild as HTMLElement).style.transform = `translate(${s.dx}px,${s.dy}px)`; } }
   openSettings(on: boolean): void { this.el('settings').hidden = !on; this.onSettings(on); }
+  /** 知らせずに閉じる。開いていたら true */
+  closeGuide(): boolean { const e = this.el('guide'), open = !e.hidden; e.hidden = true; return open; }
   openGuide(on: boolean): void { this.el('guide').hidden = !on; this.onGuide(on); if (on) this.el('guideClose').focus(); }
 
   setVolume(v: number): void { const e = this.el('vol') as HTMLInputElement; e.value = String(Math.round(v * 100)); this.el('volText').textContent = e.value + '%'; }

@@ -43,14 +43,18 @@ export const createSlot: MachineFactory = ({ root, kit, wallet, sound, ui }) => 
 
   const lot = () => lots[bet - 1], aiming = () => flag >= 0 && flag !== BELL;
   const lamp = (i: number, on: boolean) => kit.paint(buttons[i], on ? '#ff3d6e' : LAMP_OFF);
-  /** 上の 1 行は「次にすること」、台の表示は残りの回数 */
+  /** 台に出す残りの回数とボーナス */
+  const count = () => {
+    const l = lot(), text = l.free || bonusSpin ? `ボーナス中　残り ${l.free} 回　+${gains[bet - 1]} 枚` : `賭け ${bet} 枚　${l.carry >= 0 ? `★ ${ROLES[l.carry].name} がそろうまで続く ★` : `7 確定まで あと ${l.left} 回`}`;
+    if (text !== counted) { counted = text; countPanel.redraw(drawCount(text, !!l.free || bonusSpin || l.carry >= 0)); }
+  };
+  /** 上の 1 行は「次にすること」 */
   const status = () => {
     const l = lot(), ok = ui.touch ? '「まわす」' : '決定', name = flag >= 0 ? ROLES[flag].name : '';
     ui.okLabel(spinning ? 'とめる' : 'まわす');
     ui.status(!spinning ? result + (l.free ? `${ok}で無料の回し` : l.carry >= 0 ? `${ROLES[l.carry].name} が待っている。${ok}で回す` : result ? `${ok}で次へ` : `${ok}で回す。ランプの絵柄をねらう`)
       : flag < 0 ? 'ランプなし。どこで止めてもよい' : flag === BELL ? 'ベル。どこで止めてもそろう' : alive(stops, flag, bet) ? `${name}をねらう。「いま！」で止める` : `${name}は逃した。残りを止める`);
-    const text = l.free || bonusSpin ? `ボーナス中　残り ${l.free} 回　+${gains[bet - 1]} 枚` : `賭け ${bet} 枚　${l.carry >= 0 ? `★ ${ROLES[l.carry].name} がそろうまで続く ★` : `7 確定まで あと ${l.left} 回`}`;
-    if (text !== counted) { counted = text; countPanel.redraw(drawCount(text, !!l.free || bonusSpin || l.carry >= 0)); }
+    count();
   };
   const place = (i: number) => { spin[i].rotation.x = -(pos[i] - Math.sin(bounce[i] * Math.PI) * 0.16) * ANGLE; };
   const show = (list: readonly Mesh[], on: boolean) => { for (const m of list) if (m.isEnabled() !== on) m.setEnabled(on); };
@@ -132,7 +136,7 @@ export const createSlot: MachineFactory = ({ root, kit, wallet, sound, ui }) => 
       // 抽選は済んでいるので、残りのリールをその場で止めて精算する（返すと、はずれだけ取り消せてしまう）
       if (spinning) {
         for (let i = 0; i < 3; i++) { if (stops[i] === null) stops[i] = chooseStop(stops, i, Math.ceil(pos[i]), flag, bet); pos[i] = stops[i]!; settled[i] = true; lamp(i, false); }
-        const r = pay(), l = lot(); bonusSpin = false;
+        const r = pay(), l = lot(); bonusSpin = false; count();
         if (r.got && isBonus(flag)) ui.toast(`残りを止めて ${ROLES[flag].name} がそろいました。無料 ${l.free} 回は次に遊ぶとき続きから`, 4); else if (r.pay) ui.toast(`残りを止めて +${r.pay} 枚`);
       }
       for (let i = 0; i < 3; i++) { bounce[i] = 0; place(i); }
