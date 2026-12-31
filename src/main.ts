@@ -36,7 +36,7 @@ player.room = ROOM; player.walls = [...hall.walls, ...machines.map(({ m, x, z })
 type Spot = (typeof machines)[number];
 interface Pose { x: number; y: number; z: number; yaw: number; pitch: number; fov: number }
 let state: 'title' | 'walk' | 'loading' | 'play' = 'title';
-let paused = false; // 設定を開いている間は台を止める
+let paused = false; // 設定か攻略を開いている間は台を止める
 let settled: { before: number; after: number } | null = null; // 裏に回って精算を済ませた台。戻ったら始め直す
 let current: Spot | null = null, target: Spot | 'exchange' | null = null, blend = 0, wasLocked = false;
 let pose: Pose | null = null; // 台を見るカメラ（なめらかに追う）
@@ -52,12 +52,20 @@ async function play(s: Spot): Promise<void> {
     state = 'loading'; setInput(); ui.toast('読み込み中…', 60);
     try { await physics.load(); ui.toast('準備ができました', 0.8); } catch (e) { console.warn('物理の読み込みに失敗', e); state = 'walk'; setInput(); ui.toast('読み込めませんでした。通信を確かめて、もう一度押してください', 4); return; }
   }
-  state = 'play'; current = s; pose = null; settled = null; setInput(); begin(s.m);
+  state = 'play'; current = s; pose = null; settled = null; setInput(); begin(s.m); if (s.m.guide && s.m.guideFirst && firstTime(s.m.id)) ui.openGuide(true);
 }
-function begin(m: Machine): void { ui.setPlaying(true); ui.help(m.name, m.help); m.enter(); }
+/** その台の攻略をまだ見ていなければ true を返し、見たことを残す。保存できなくても、開いている間は 1 回だけ */
+const seen = new Set<string>();
+function firstTime(id: string): boolean {
+  const key = `babylon-arcade-guide-${id}`; if (seen.has(id)) return false; seen.add(id);
+  try { if (localStorage.getItem(key)) return false; localStorage.setItem(key, '1'); } catch { /* 残せなくても遊べる */ } return true;
+}
+function begin(m: Machine): void { ui.setPlaying(true); ui.guide(m.name, m.guide); ui.help(m.name, m.help); m.enter(); }
 function leave(): void {
   if (state !== 'play' || !current) return;
-  if (!settled) current.m.exit(); settled = null; sound.stopLoops(); state = 'walk'; setInput(); ui.setPlaying(false); player.stop(); if (wasLocked && !paused) input.lock();
+  if (!settled) current.m.exit(); settled = null; sound.stopLoops(); state = 'walk';
+  if (ui.closeGuide()) { paused = false; sound.muteLoops(false); } // 攻略を開いたままページを離れたとき
+  setInput(); ui.setPlaying(false); player.stop(); if (wasLocked && !paused) input.lock();
 }
 /** 裏に回ったまま破棄されると pagehide が来ないので、裏に回った時点で精算する。戻ったら同じ台の始めから続ける */
 function onVisibility(): void {
@@ -117,7 +125,7 @@ wallet.onChange((kind) => { if (kind === 'volume') { sound.setVolume(wallet.volu
 ui.onStart = () => { sound.start(); ui.closeTitle(); state = 'walk'; setInput(); if (!ui.touch) input.lock(); };
 ui.onPrompt = act; ui.onQuit = leave;
 ui.onVolume = (v) => wallet.setVolume(v);
-ui.onSettings = (open) => { paused = open; sound.muteLoops(open); if (open) { input.releaseAll(); input.enabled = false; input.unlock(); } else { setInput(); sound.play('button'); } };
+ui.onSettings = ui.onGuide = (open) => { paused = open; sound.muteLoops(open); if (open) { input.releaseAll(); input.enabled = false; input.unlock(); } else { setInput(); sound.play('button'); } };
 document.addEventListener('visibilitychange', onVisibility);
 addEventListener('pagehide', leave); // タブを閉じるとき、賭けの途中を精算する
 

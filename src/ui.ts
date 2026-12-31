@@ -7,7 +7,7 @@ export interface Insets { l: number; r: number; t: number; b: number }
 const HTML = `
 <div id="cross" hidden></div>
 <div id="head" hidden>
-  <div id="bar"><div id="medals">0</div><div class="gap"></div><button id="gear" class="small" aria-label="設定">設定</button><button id="quit" class="small" hidden>やめる</button></div>
+  <div id="bar"><div id="medals">0</div><div class="gap"></div><button id="gear" class="small" aria-label="設定">設定</button><button id="guideBtn" class="small" hidden>攻略</button><button id="quit" class="small" hidden>やめる</button></div>
   <div id="help" hidden></div><div id="status"></div>
 </div>
 <div id="big"></div><div id="gauge" hidden><i></i></div>
@@ -17,14 +17,15 @@ const HTML = `
 <div id="toast"></div>
 <div id="title" class="panel"><h1>メダルとクレーンの<br>ゲームセンター</h1>
 <p>歩く: WASD・矢印 ／ 画面の左をなぞる<br>見回す: マウス ／ 画面の右をなぞる<br>台の前で「遊ぶ」を押す</p><button id="go" class="go">はじめる</button></div>
-<div id="settings" class="panel" hidden><div class="card"><label><span>音量 <span id="volText"></span></span><input id="vol" type="range" min="0" max="100" step="5"></label><button id="close" class="go" style="font-size:18px;padding:10px">とじる</button></div></div>`;
+<div id="settings" class="panel" hidden><div class="card"><label><span>音量 <span id="volText"></span></span><input id="vol" type="range" min="0" max="100" step="5"></label><button id="close" class="go" style="font-size:18px;padding:10px">とじる</button></div></div>
+<div id="guide" class="panel" hidden><div class="card"><h2 id="guideName"></h2><ul id="guideList"></ul><button id="guideClose" class="go" style="font-size:18px;padding:10px">とじる</button></div></div>`;
 
 export class Ui {
   /** 画面のボタンを出すか（タッチ端末か、最後の入力がタッチ） */
   touch = false;
   insets: Insets = { l: 0, r: 0, t: 0, b: 0 };
   onStart: () => void = () => {}; onPrompt: () => void = () => {}; onQuit: () => void = () => {};
-  onVolume: (v: number) => void = () => {}; onSettings: (open: boolean) => void = () => {};
+  onVolume: (v: number) => void = () => {}; onSettings: (open: boolean) => void = () => {}; onGuide: (open: boolean) => void = () => {};
   private el: (id: string) => HTMLElement; private root: HTMLElement; private coarse = matchMedia('(pointer: coarse)');
   private toastTimer = 0; private playing = false; private promptText = ''; private lastTap = -1e9;
 
@@ -35,7 +36,9 @@ export class Ui {
     vol.addEventListener('input', () => { show(); this.onVolume(Number(vol.value) / 100); });
     this.click('go', () => this.onStart()); this.click('prompt', () => this.onPrompt()); this.click('quit', () => this.onQuit());
     this.click('gear', () => this.openSettings(true)); this.click('close', () => this.openSettings(false));
-    addEventListener('keydown', (e) => { if (e.code === 'Escape' && !this.el('settings').hidden) this.openSettings(false); });
+    this.click('guideBtn', () => this.openGuide(true)); this.click('guideClose', () => this.openGuide(false));
+    this.el('guideClose').addEventListener('keydown', (e) => { if (e.repeat) e.preventDefault(); }); // 「遊ぶ」の決定を押したままでも、すぐ閉じない
+    addEventListener('keydown', (e) => { if (e.code !== 'Escape') return; if (!this.el('settings').hidden) this.openSettings(false); if (!this.el('guide').hidden) this.openGuide(false); });
     this.bindPad(input);
     input.onKind = (t) => this.setTouch(this.coarse.matches || t); this.setTouch(this.coarse.matches);
     addEventListener('resize', () => this.measure()); this.el('go').focus();
@@ -54,6 +57,11 @@ export class Ui {
     const e = this.el('help'); e.replaceChildren(); const add = (p: HTMLElement, tag: string, cls: string, text: string) => { const n = document.createElement(tag); n.className = cls; n.textContent = text; p.append(n); return n; };
     add(e, 'span', 'name', name); for (const [k, t] of lines) { const row = add(e, 'span', 'row', ''); add(row, 'kbd', '', k); row.append(t); } this.measure();
   }
+  /** 攻略の中身を入れ替える。なければ「攻略」ボタンを隠す（始めたときは machine.guide が自動で入る） */
+  guide(name: string, lines?: readonly string[]): void {
+    const on = !!lines?.length; this.el('guideBtn').hidden = !on; this.root.classList.toggle('guided', on); this.el('guideName').textContent = `${name}の攻略`;
+    this.el('guideList').replaceChildren(...(lines ?? []).map((s) => { const n = document.createElement('li'); n.textContent = s; return n; }));
+  }
   /** 画面の決定ボタンの文字（4 文字くらいまで） */
   okLabel(text = '決定'): void { const e = this.el('ok'); if (e.textContent !== text) e.textContent = text; }
   /** 長押しの量（0〜1）。null で消す */
@@ -63,12 +71,15 @@ export class Ui {
   medals(n: number, up = false): void { const e = this.el('medals'); e.textContent = String(n); if (up) { e.classList.remove('up'); void e.offsetWidth; e.classList.add('up'); } }
   closeTitle(): void { this.el('title').hidden = true; this.el('head').hidden = false; this.el('cross').hidden = false; }
   setPlaying(on: boolean): void {
-    this.playing = on; this.root.classList.toggle('play', on); this.el('quit').hidden = !on; this.el('help').hidden = !on; this.el('cross').hidden = on;
+    this.playing = on; if (!on) this.guide(''); this.root.classList.toggle('play', on); this.el('quit').hidden = !on; this.el('help').hidden = !on; this.el('cross').hidden = on;
     this.status(''); this.okLabel(); this.gauge(null); this.measure();
   }
   prompt(text: string): void { if (text === this.promptText) return; this.promptText = text; const e = this.el('prompt'); e.hidden = !text; e.textContent = text; const k = document.createElement('kbd'); k.textContent = 'E'; e.append(k); }
   stick(s: Input['stick']): void { const e = this.el('stick'); e.hidden = !s; if (s) { e.style.left = s.x + 'px'; e.style.top = s.y + 'px'; (e.firstElementChild as HTMLElement).style.transform = `translate(${s.dx}px,${s.dy}px)`; } }
   openSettings(on: boolean): void { this.el('settings').hidden = !on; this.onSettings(on); }
+  /** 知らせずに閉じる。開いていたら true */
+  closeGuide(): boolean { const e = this.el('guide'), open = !e.hidden; e.hidden = true; return open; }
+  openGuide(on: boolean): void { this.el('guide').hidden = !on; this.onGuide(on); if (on) this.el('guideClose').focus(); }
 
   setVolume(v: number): void { const e = this.el('vol') as HTMLInputElement; e.value = String(Math.round(v * 100)); this.el('volText').textContent = e.value + '%'; }
 
