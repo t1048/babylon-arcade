@@ -103,6 +103,12 @@ export const createRoulette: MachineFactory = ({ root, kit, wallet, sound, ui })
   return {
     id: 'roulette', name: 'ルーレット', size: { w: 1.6, d: 1.58 },
     help: [['十字キー', '選ぶ'], ['決定', '1 枚賭ける'], ['長押し', '回す']],
+    guide: [
+      'どこへ賭けても、長い目で見た戻りは同じ約 97%。',
+      '赤黒などの 2 倍は、37 回に 18 回当たる。',
+      '数字 1 つは 37 回に 1 回だが、当たれば 36 倍。',
+      '0 が出ると、2 倍の場所は全部はずれになる。',
+    ],
     camera: look(),
     enter() { next(); cursor.set(CELLS[spot]); omega = 0.15; this.camera = look(); },
     update(dt: number, { held, pressed, released }: MachineInput) {
