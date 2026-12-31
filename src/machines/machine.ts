@@ -40,6 +40,8 @@ export interface Machine {
   readonly help: readonly HelpLine[];
   /** 当たり判定の幅と奥行き。中心は root。hall.ts の SPOTS の最大の大きさを超えない */
   readonly size: { w: number; d: number };
+  /** 四角でない台の、歩く人への当たり。中心が root の矩形を重ねる。省くと size の 1 つ */
+  readonly walls?: readonly { w: number; d: number }[];
   /** 遊べる面の数。省くと正面（-z）だけ。4 なら、面 k は正面を真上から見て時計回りに 90 度 × k 回した側で、size は w = d にする */
   readonly sides?: number;
   /** 毎フレーム読む。遊んでいる間に書き換えると、カメラがなめらかに追う（爪を追う、結果を見せるなど） */

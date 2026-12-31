@@ -32,7 +32,7 @@ const cam = new FreeCamera('eye', new Vector3(0, EYE, -3.8), scene); cam.minZ = 
 const input = new Input(canvas), wallet = new Wallet(), sound = new Sound(wallet.volume), ui = new Ui(input, wallet.volume);
 const physics = new Physics(scene), kit = new Kit(scene), hall = new Hall(kit, wallet), player = new Player();
 const machines = (Object.keys(FACTORIES) as MachineId[]).map((id) => { const s = SPOTS[id], root = kit.node(id, null, [s.x, 0, s.z]); return { m: FACTORIES[id]({ scene, root, kit, wallet, sound, ui, physics }), ...s }; });
-player.room = ROOM; player.walls = [...hall.walls, ...machines.map(({ m, x, z }) => ({ x, z, ...m.size }))];
+player.room = ROOM; player.walls = [...hall.walls, ...machines.flatMap(({ m, x, z }) => (m.walls ?? [m.size]).map((r) => ({ x, z, ...r })))];
 
 type Spot = (typeof machines)[number];
 interface Pose { x: number; y: number; z: number; yaw: number; pitch: number; fov: number }
@@ -79,8 +79,9 @@ function findTarget(): Spot | 'exchange' | null {
   let hit: Spot | 'exchange' | null = null, min = Infinity;
   for (const s of machines) for (let k = 0; k < (s.m.sides ?? 1); k++) {
     // 面 k の正面が -z になる向きへ、人の位置を回して考える
-    const { c, n } = turn(k), dx = player.x - s.x, dz = player.z - s.z, px = dx * c - dz * n, front = -s.m.size.d / 2; if (dx * n + dz * c > front) continue;
-    const x = Math.max(-s.m.size.w * 0.3, Math.min(s.m.size.w * 0.3, px)), l = near(s.x + x * c + front * n, s.z - x * n + front * c, 1.6); if (l < min) { min = l; hit = s; targetSide = k; }
+    const { c, n } = turn(k), dx = player.x - s.x, dz = player.z - s.z, px = dx * c - dz * n, pz = dx * n + dz * c, front = -s.m.size.d / 2, inner = s.m.sides ? 0.4 : 0; // 丸い台は斜めにも立てるので、少し内側の点を見る
+    if (pz > (s.m.sides ? -Math.abs(px) : front)) continue;
+    const x = Math.max(-s.m.size.w * 0.3, Math.min(s.m.size.w * 0.3, px)), z = front + inner, l = near(s.x + x * c + z * n, s.z - x * n + z * c, 1.6 + inner) - inner; if (l < min) { min = l; hit = s; targetSide = k; }
   }
   if (near(EXCHANGE.x + 0.35, EXCHANGE.z, 1.6) < min) hit = 'exchange';
   return hit;

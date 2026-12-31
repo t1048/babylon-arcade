@@ -88,8 +88,8 @@ export class Hall {
       const n = this.wallet.prizes[id] ?? 0, x = ((i % 5) - 2) * 0.58, top = i < 5 ? 1.325 : 0.645, { h, w } = PRIZES[id].size;
       for (let k = 0; k < Math.min(3, n); k++) { const m = makePrize(this.kit, id, this.shelf); const side = n === 1 ? 0 : (k - (Math.min(3, n) - 1) / 2) * Math.min(0.17, w * 0.8); m.position.set(x + side, top + h / 2, k === 1 ? -0.14 : 0.08); this.shown.push(m); }
     });
-    // お菓子は小さいので 6 個まで、2 列に並べる
-    ROWS[2].forEach((id, i) => { const n = Math.min(id === 'cookie' ? 3 : 6, this.wallet.prizes[id] ?? 0), { w, h } = PRIZES[id].size; for (let k = 0; k < n; k++) { const m = makePrize(this.kit, id, this.shelf, 1.3); m.position.set(colX(2, i) + ((k % 3) - 1) * w * 1.45, 0.14 + h * 0.65, k < 3 ? -0.16 : -0.02); this.shown.push(m); } });
+    // お菓子は小さいので 6 個まで、2 列に並べる。缶は大きいので、段からはみ出さない間隔で 3 個まで
+    ROWS[2].forEach((id, i) => { const can = id === 'cookie', scale = can ? 1 : 1.3, n = Math.min(can ? 3 : 6, this.wallet.prizes[id] ?? 0), { w, h } = PRIZES[id].size; for (let k = 0; k < n; k++) { const m = makePrize(this.kit, id, this.shelf, scale); m.position.set(colX(2, i) + ((k % 3) - 1) * w * (can ? 1.03 : 1.45), 0.14 + (h * scale) / 2, k < 3 ? -0.16 : -0.02); this.shown.push(m); } });
     this.labels.forEach((l, row) => l.redraw((g, w, h) => {
       drawSign(g, w, h, '', '#a9713a', '#fff8e8'); g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = `800 ${h * 0.52}px ${FONT}`;
       ROWS[row].forEach((id, i) => { const n = this.wallet.prizes[id] ?? 0; g.fillStyle = n ? '#3a1700' : '#b09a80'; g.fillText(n ? `${PRIZES[id].name} ×${n}` : '？？？', w * (0.5 + colX(row, i) / 2.9), h / 2, (w * 0.95) / ROWS[row].length); });

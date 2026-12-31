@@ -44,7 +44,7 @@ export const createSweets: MachineFactory = ({ root, scene, kit, wallet, sound, 
   const aimNode = kit.node('aim', root), marker = new Marker(kit, aimNode);
 
   let candies: Candy[] = [], group: BodyGroup | null = null, tableBody: PhysicsBody, shapes: Map<PrizeId, PhysicsShape>, jawShapes: PhysicsShape[], plateShape: PhysicsShape;
-  let at: Side = sides[0], phase: Phase = 'ready', t = 0, dir = 0, spin = 0, angle = OPEN, refill = 0, tinWait = 0, untilTin = TIN_EVERY, quiet = false, resting = false;
+  let at: Side = sides[0], phase: Phase = 'ready', t = 0, dir = 0, spin = 0, angle = OPEN, refill = 0, tinWait = 0, untilTin = TIN_EVERY, quiet = false, resting = false, warm = false;
   let aimed = 0, low = TOP, load = 0, wins: PrizeId[] = [], winT = 0, total = 0, green = false;
   const x = new Axis(0), y = new Axis(TOP), z = new Axis(AIM_Z);
   const go = (p: Phase) => { phase = p; t = 0; };
@@ -101,7 +101,8 @@ export const createSweets: MachineFactory = ({ root, scene, kit, wallet, sound, 
     at = s; aimNode.rotationQuaternion = s.q.clone();
     s.bodies = [group!.add(s.plate, plateShape, { motion: 'kinematic', friction: 0.4 }), ...s.jaws.map((j, i) => group!.add(j, jawShapes[i], { motion: 'kinematic', friction: 0.3 }))];
     for (const c of candies) if (!c.body && inLane(s, c.mesh.position)) solid(c);
-    if (s.ready) return; quiet = resting = true; for (let i = 0; i < PERIOD * 90; i++) physics.advance(STEP * 1.0001, tick); quiet = resting = false; s.ready = true; // なじませる。ここで落ちた分は渡さない
+    if (s.ready) return; quiet = resting = true; warm = true; for (let i = 0; i < PERIOD * 90; i++) physics.advance(STEP * 1.0001, tick);
+    warm = false; for (let i = 0; i < PERIOD * 30 + 40; i++) physics.advance(STEP * 1.0001, tick); quiet = resting = false; s.ready = true; // なじませ、止まりきるまで進める。ここで落ちた分は渡さない
   }
 
   // ---- 1 刻みごとの進行 ----
@@ -118,7 +119,9 @@ export const createSweets: MachineFactory = ({ root, scene, kit, wallet, sound, 
       case 'dump': if (t > 0.15) angle = Math.min(OPEN, angle + dt * 3.5); if (t > 0.9) go('back'); break;
       case 'back': if (z.go(arc(x.p), 0.6, 2, dt) && t > 0.7) { if (!load) { play('lose'); if (!quiet) ui.big('空っぽ…', 'lose', 1.1); } go('ready'); } break;
     }
-    spin = (spin + SPIN * dt) % (Math.PI * 2); at.push = (at.push + dt / PERIOD) % 1;
+    spin = (spin + SPIN * dt) % (Math.PI * 2);
+    // 押し出し台は、お金を払って下ろした回だけ動く（待つだけでは落ちない）。終わったら、奥へ戻りきって止まる
+    const busy = warm || (phase !== 'ready' && phase !== 'move'); if (busy || at.push) { at.push += dt / PERIOD; if (at.push >= 1) at.push = busy ? at.push - 1 : 0; }
     hub.position.set(x.p, y.p, z.p); const o = root.position, w = out(at, x.p, y.p, z.p).addInPlace(o);
     tableBody.setTargetTransform(o, Quaternion.RotationAxis(Vector3.Up(), spin)); at.bodies[0].setTargetTransform(out(at, 0, LANE.bed + LANE.plateH / 2, plateZ((1 - Math.cos(at.push * Math.PI * 2)) / 2)).addInPlace(o), at.q);
     [1, -1].forEach((s, i) => at.bodies[i + 1].setTargetTransform(w, at.q.multiply(Quaternion.RotationAxis(Vector3.Forward(), s * angle))));
@@ -166,7 +169,7 @@ export const createSweets: MachineFactory = ({ root, scene, kit, wallet, sound, 
 
   fill(); marker.set(false); for (const s of sides) { s.rod.scaling.y = 1.5 - TOP; s.rod.position.y = (1.5 + TOP) / 2; }
   const machine = {
-    id: 'sweets' as const, name: 'お菓子すくい', size: { w: 1.9, d: 1.9 }, sides: 4, physics: true,
+    id: 'sweets' as const, name: 'お菓子すくい', size: { w: 1.9, d: 1.9 }, walls: [{ w: 1.9, d: 0.8 }, { w: 0.8, d: 1.9 }, { w: 1.34, d: 1.34 }], sides: 4, physics: true,
     help: [['決定', '始める・すくう'], ['← →', '爪を動かす']] as const,
     guide: [
       '印が緑になったら決定。真下に 3 個以上ある合図',
