@@ -38,6 +38,10 @@ export interface Machine {
   readonly id: MachineId;
   readonly name: string;
   readonly help: readonly HelpLine[];
+  /** 攻略のコツ。1 文 40 字以内で 2〜6 文。あれば「攻略」ボタンが出る（開いている間、台は止まる） */
+  readonly guide?: readonly string[];
+  /** true なら、初めて遊ぶときに攻略を自動で開く */
+  readonly guideFirst?: boolean;
   /** 当たり判定の幅と奥行き。中心は root。hall.ts の SPOTS の最大の大きさを超えない */
   readonly size: { w: number; d: number };
   /** 四角でない台の、歩く人への当たり。中心が root の矩形を重ねる。省くと size の 1 つ */

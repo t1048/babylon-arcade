@@ -11,7 +11,7 @@ const browser = await chromium.launch({ channel: 'msedge', headless: true, args:
 
 /** 見えているボタンと文字が、重なったり画面からはみ出したりしていないか */
 const overlaps = () => {
-  const ids = ['medals', 'gear', 'quit', 'help', 'status', 'dpad', 'ok', 'prompt', 'gauge'], out: string[] = [];
+  const ids = ['medals', 'gear', 'guideBtn', 'quit', 'help', 'status', 'dpad', 'ok', 'prompt', 'gauge'], out: string[] = [];
   const list = ids.map((id) => ({ id, el: document.getElementById(id)! })).filter(({ el }) => el.textContent !== '' || el.id === 'gauge').map(({ id, el }) => ({ id, r: el.getBoundingClientRect() })).filter(({ r }) => r.width > 0 && r.height > 0);
   for (const { id, r } of list) if (r.left < 0 || r.top < 0 || r.right > innerWidth || r.bottom > innerHeight) out.push(`${id} がはみ出し`);
   list.forEach((a, i) => { for (const b of list.slice(i + 1)) if (a.r.left < b.r.right && b.r.left < a.r.right && a.r.top < b.r.bottom && b.r.top < a.r.bottom) out.push(`${a.id} と ${b.id} が重なり`); });
@@ -30,7 +30,14 @@ async function run([size, opts]: [string, BrowserContextOptions]): Promise<void>
     for (const id of ids) {
       where = id; await p.evaluate((i) => (window as any).game.goto(i), id); await p.waitForSelector('#prompt:not([hidden])', { timeout: 5000 }); await shot(`${id}-1-front`);
       if (touch) await p.tap('#prompt'); else await p.keyboard.press('KeyE');
-      await p.waitForFunction(() => (window as any).game.state === 'play', null, { timeout: 20000 }); await p.waitForTimeout(900); await shot(`${id}-2-play`);
+      await p.waitForFunction(() => (window as any).game.state === 'play', null, { timeout: 20000 }); await p.waitForTimeout(900);
+      // 攻略がある台は、画面に収まるかを見てから閉じる（初めての台では自動で開いている）
+      if (await p.isVisible('#guideBtn')) {
+        if (!(await p.isVisible('#guide'))) { await press('#guideBtn'); await p.waitForTimeout(200); }
+        if (await p.evaluate(() => { const r = document.querySelector('#guide .card')!.getBoundingClientRect(); return r.left < 0 || r.top < 0 || r.right > innerWidth || r.bottom > innerHeight; })) note('攻略がはみ出し');
+        await p.screenshot({ path: `${OUT}${size}-${id}-0-guide.png` }); await press('#guideClose'); await p.waitForTimeout(800);
+      }
+      await shot(`${id}-2-play`);
       await ok(); await p.waitForTimeout(700); await shot(`${id}-3-ok`);
       // もう 3 回押して、結果まで進める
       for (let i = 0; i < 3; i++) { await ok(); await p.waitForTimeout(350); } await p.waitForTimeout(300); await shot(`${id}-4-after`);

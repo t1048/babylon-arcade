@@ -16,8 +16,11 @@ const HOME = { x: -0.42, z: -0.32 }, RANGE = { x: 0.46, z: 0.32 }, TOP = 1.56;
 const ARM: readonly Point[] = [[0, 0], [0.11, -0.085], [0.1, -0.235], [0.052, -0.262]];
 const PIVOT = 0.035, OPEN = 0.36, SHUT = -0.3, LOW = BAR_TOP + 0.262 - 0.035; // LOW = いちばん下まで降りた付け根の高さ
 const GRIP = 0.3, SLIP = 0.3; // 閉じる力と、力が抜けて開くときの力（N·m）
-const HOLD = 0.12;       // 持ち上げ始めてから爪の力が抜けるまでの高さ。難しさはここと BAR.z で決まる（端をねらって 3〜4 回）
+const HOLD = 0.09;       // 持ち上げ始めてから爪の力が抜けるまでの高さ。難しさはここと BAR.z で決まる（長く出た端をねらって 平均 5 回）
 const BOX_MASS = 0.3;
+/** 箱を置くたびに変える幅: 向き（ラジアン）、横・奥の位置、重さのまん中（箱の長い向き。m）。結末には乱数を使わない */
+const YAW = 0.26, SIDE = 0.04, DEEP = 0.025, HEAVY = 0.045;
+const vary = (v: number) => (Math.random() * 2 - 1) * v;
 /** 景品と大きさの倍率。箱は表を上にして寝かせ、幅を棒と直角に渡す */
 const LINEUP: readonly [PrizeId, number][] = [['robot', 1], ['candy', 0.95], ['car', 0.9], ['figure', 1.08]];
 const FLAT = Quaternion.RotationAxis(Vector3.Up(), Math.PI / 2).multiply(Quaternion.RotationAxis(Vector3.Right(), Math.PI / 2));
@@ -87,9 +90,10 @@ export const createUfo: MachineFactory = ({ root, kit, wallet, sound, ui, physic
   function put(shift = 0): void {
     if (prize) { group!.remove(prize.body); prize.node.dispose(); }
     const [id, k] = LINEUP[next++ % LINEUP.length], { w, h, d } = PRIZES[id].size, node = kit.node('ufo-box', root), size = new Vector3(w * k, h * k, d * k); makePrize(kit, id, node, k);
-    node.rotationQuaternion = FLAT.clone(); node.position.set(0.1, BAR_TOP + size.z / 2 + 0.004, shift);
+    node.rotationQuaternion = Quaternion.RotationAxis(Vector3.Up(), vary(YAW)).multiply(FLAT); node.position.set(0.1 + vary(SIDE), BAR_TOP + size.z / 2 + 0.004, shift || vary(DEEP));
     let shape = shapes.get(id); if (!shape) { shapes.set(id, (shape = new PhysicsShapeBox(Vector3.Zero(), Quaternion.Identity(), size, scene))); mask(shape, 1, 0xff); } // 種類ごとに使い回す
     prize = { id, node, half: size.scale(0.5), got: false, gone: 0, body: group!.add(node, shape, { mass: BOX_MASS, friction: 0.45, restitution: 0.02, linearDamping: 0.1, angularDamping: 0.6 }) }; stuck = plays = 0;
+    const m = prize.body.getMassProperties(); prize.body.setMassProperties({ ...m, centerOfMass: new Vector3(vary(HEAVY), 0, 0) });
   }
   /** 真上から見て、その場所の箱の上面の高さ。箱がなければ null */
   function boxTop(px: number, pz: number): number | null {
@@ -149,7 +153,7 @@ export const createUfo: MachineFactory = ({ root, kit, wallet, sound, ui, physic
     // 同じ箱で長く落ちないときは、店員が落ちやすい位置へ寄せてくれる
     if (++plays >= 10) { next--; put(0.03); ui.toast('店員が、落ちやすい位置に置き直してくれました', 3); return; }
     if (Math.abs(pos.x) > 0.44 || Math.abs(pos.z) > 0.3 || stuck >= 3) { next--; put(); ui.toast('箱を元の位置に置き直しました'); return; }
-    if (moved > 0.003 || turn > 0.02) { const last = edge() < 0.016; ui.big(last ? '惜しい！ あと少し' : 'ずれた！', last ? 'win' : 'info', 1.2); play(last ? 'reach' : 'tick'); if (!last && Math.abs(aimed) < 0.05) ui.toast('コツ: 箱の手前か奥の端をつかむと、大きくずれる'); }
+    if (moved > 0.003 || turn > 0.02) { const last = edge() < 0.016; ui.big(last ? '惜しい！ あと少し' : 'ずれた！', last ? 'win' : 'info', 1.2); play(last ? 'reach' : 'tick'); if (!last && Math.abs(aimed) < 0.05) ui.toast('コツ: 棒の外へ長く出ている端をつかむと、大きくずれる'); }
     else { ui.big(touched ? 'びくともしない…' : '空ぶり…', 'lose', 1.1); play('lose'); }
   }
   let touched = false, slipped = false;
@@ -172,6 +176,7 @@ export const createUfo: MachineFactory = ({ root, kit, wallet, sound, ui, physic
   const machine = {
     id: 'ufo' as const, name: 'UFO キャッチャー', size: { w: 1.4, d: 1.2 }, physics: true, camera: VIEW.x,
     help: [['→', '押す間だけ横へ'], ['↑', '押す間だけ奥へ'], ['決定', '長押しでも動く']] as const,
+    guide: ['棒の外へ長く出ている端の、真上をつかむ', 'まん中をつかんでも、ほとんど落ちない', '動いたら、長く出た端がどちらかを見直す', 'かたむいたら、上がっている端をつかむ', '10 回落ちなければ、店員が寄せてくれる'],
     enter() { if (group) group.thaw(); else setup(); show(); },
     update(_dt: number, { held, pressed }: MachineInput) {
       if (phase === 'ready' && !prize!.got && (pressed.right || pressed.ok)) {

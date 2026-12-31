@@ -4,13 +4,15 @@ import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
 import type { TransformNode } from '@babylonjs/core/Meshes/transformNode';
 import type { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
 import { FONT, drawSign, type Draw, type Kit } from '../world/kit.ts';
-import { CELLS, LINES, Lottery, REELS, ROLES, chooseStop, hits, isBonus, lineCount, symbolAt } from './slot-logic.ts';
+import { BELL, CEILING, CELLS, LINES, Lottery, REELS, ROLES, alive, chooseStop, goodPresses, hits, isBonus, lineCount, symbolAt } from './slot-logic.ts';
 import type { MachineFactory, MachineInput } from './machine.ts';
 
 const R = 0.3, ANGLE = (Math.PI * 2) / CELLS, REEL_Y = 1.12, REEL_X = [-0.2, 0, 0.2], CELL_H = R * ANGLE;
-const SPEED = 15;        // 1 秒に流れるコマ数。絵柄を目で追える速さ
+const SPEED = 10;        // 1 秒に流れるコマ数。「いま！」が 7 コマ以上続くので、見てから押しても 0.7 秒ある
 const MIN_SPIN = 0.45;   // 回り始めてから止められるまで
 const LAMP_OFF = '#4a3a5c';
+/** 役の色。予告ランプと、リールの絵柄の地に使う */
+const COLORS = ['#e0142e', '#1f5fe0', '#1f9a45', '#ffc21a', '#ff5fa8'], TINTS = ['#ffc9c4', '#bcd6ff', '#c4efc4', '#fffaf0', '#ffd3ea'];
 
 export const createSlot: MachineFactory = ({ root, kit, wallet, sound, ui }) => {
   // 見た目: 遊べる 1 台と、両どなりの飾り
@@ -21,52 +23,98 @@ export const createSlot: MachineFactory = ({ root, kit, wallet, sound, ui }) => 
   for (const side of [-0.84, 0.84]) REEL_X.forEach((x, i) => { const m = reelMesh(kit, root, strips[i], side + x); m.rotation.x = -(i * 5 + (side > 0 ? 9 : 3)) * ANGLE; kit.freeze(m); });
   const buttons = REEL_X.map((x) => { const b = kit.cyl(root, 0.085, 0.04, [x, 0.845, -0.42], LAMP_OFF, 'glow'); b.rotation.x = -0.25; return b; });
   const lever = kit.node('lever', root, [-0.33, 0.84, -0.42]); kit.cyl(lever, 0.018, 0.1, [0, 0.05, 0], '#d8dde8'); kit.ball(lever, 0.05, [0, 0.11, 0], '#ffe14d');
-  const chance = kit.panel(root, 0.62, 0.075, [0, 1.325, -0.334], drawChance(false));
+  const lampPanel = kit.panel(root, 0.68, 0.12, [0, 1.385, -0.334], drawLamp(-1), 768), countPanel = kit.panel(root, 0.68, 0.05, [0, 1.292, -0.334], () => {}, 1024);
+  // ねらう絵柄が来た印。決定で次に止まるリールは「いま！」と枠、ほかのリールは対応する矢印だけ（決定で押し間違えないように）
+  const now = REEL_X.map((x, i) => ({
+    next: [kit.panel(root, 0.185, 0.085, [x, 0.922, -0.33], (g, w, h) => drawSign(g, w, h, 'いま！', '#3a1700', '#ffe14d')), ...[-1, 1].map((s) => kit.box(root, [0.012, 0.29, 0.006], [x + s * 0.086, REEL_Y, -0.314], '#ffe14d', 'glow'))],
+    other: [kit.panel(root, 0.1, 0.075, [x, 0.922, -0.33], (g, w, h) => drawSign(g, w, h, '←↓→'[i], '#ffe14d', '#5a3a00'))],
+  }));
   const lines = LINES.map((l) => { // そろった線を光らせる棒
     const slope = Math.atan2((l[2] - l[0]) * CELL_H, 0.4), m = kit.box(root, [0.6 / Math.cos(slope), 0.009, 0.004], [0, REEL_Y + ((l[0] + l[2]) / 2) * CELL_H, -0.312], '#ff2f6e', 'glow'); m.rotation.z = slope; m.setEnabled(false); return m;
   });
 
-  const lot = new Lottery();
-  let bet = 1, flag = -1, spinning = false, t = 0, showLines = 0, blink = 0, nextWait = 0, won: number[] = [];
+  const lots = [1, 2, 3].map(() => new Lottery()), gains = [0, 0, 0]; // 賭け枚数ごと。gains はボーナスで増えた枚数
+  let bet = 1, flag = -1, spinning = false, t = 0, showLines = 0, blink = 0, nextWait = 0, won: number[] = [], result = '', counted = '';
   const pos = [2, 9, 15];                                   // 中段に見えているコマ（小数）
   let stops: (number | null)[] = [null, null, null];         // 止まる位置
-  const settled = [true, true, true], bounce = [0, 0, 0];
-  let leverT = 0, lampOn = false;
+  const settled = [true, true, true], bounce = [0, 0, 0], goal = [0, 0, 0];
+  let good: boolean[][] = [];                                // リールとコマごとに、今押せばねらう絵柄が残るか
+  let leverT = 0, bonusSpin = false;
 
+  const lot = () => lots[bet - 1], aiming = () => flag >= 0 && flag !== BELL;
   const lamp = (i: number, on: boolean) => kit.paint(buttons[i], on ? '#ff3d6e' : LAMP_OFF);
-  const status = () => { const c = lot.carry >= 0 ? `　★ ${ROLES[lot.carry].name} をねらえ！` : ''; ui.status(`賭け ${bet} 枚・${lineCount(bet)} ライン${c}`); ui.okLabel(spinning ? 'とめる' : 'まわす'); };
+  /** 台に出す残りの回数とボーナス */
+  const count = () => {
+    const l = lot(), text = l.free || bonusSpin ? `ボーナス中　残り ${l.free} 回　+${gains[bet - 1]} 枚` : `賭け ${bet} 枚　${l.carry >= 0 ? `★ ${ROLES[l.carry].name} がそろうまで続く ★` : `7 確定まで あと ${l.left} 回`}`;
+    if (text !== counted) { counted = text; countPanel.redraw(drawCount(text, !!l.free || bonusSpin || l.carry >= 0)); }
+  };
+  /** 上の 1 行は「次にすること」 */
+  const status = () => {
+    const l = lot(), ok = ui.touch ? '「まわす」' : '決定', name = flag >= 0 ? ROLES[flag].name : '';
+    ui.okLabel(spinning ? 'とめる' : 'まわす');
+    ui.status(!spinning ? result + (l.free ? `${ok}で無料の回し` : l.carry >= 0 ? `${ROLES[l.carry].name} が待っている。${ok}で回す` : result ? `${ok}で次へ` : `${ok}で回す。ランプの絵柄をねらう`)
+      : flag < 0 ? 'ランプなし。どこで止めてもよい' : flag === BELL ? 'ベル。どこで止めてもそろう' : alive(stops, flag, bet) ? `${name}をねらう。「いま！」で止める` : `${name}は逃した。残りを止める`);
+    count();
+  };
   const place = (i: number) => { spin[i].rotation.x = -(pos[i] - Math.sin(bounce[i] * Math.PI) * 0.16) * ANGLE; };
-  const setChance = (on: boolean) => { if (on !== lampOn) { lampOn = on; chance.redraw(drawChance(on)); } };
+  const show = (list: readonly Mesh[], on: boolean) => { for (const m of list) if (m.isEnabled() !== on) m.setEnabled(on); };
+  /** 次のフレームで押したら間に合うかを、そのまま印に出す */
+  const signs = () => { const next = stops.indexOf(null); now.forEach((n, i) => { const on = spinning && aiming() && t >= MIN_SPIN && stops[i] === null && good[i][Math.ceil(pos[i]) % CELLS]; show(n.next, on && i === next); show(n.other, on && i !== next); }); };
+  signs(); // 作ったときは全部消しておく
+  const look = () => { good = stops.map((s, i) => (s === null && aiming() ? goodPresses(stops, i, flag, bet) : [])); };
 
   function start(): void {
-    if (!wallet.spend(bet)) { ui.toast('メダルが足りません。入口側の両替機で補充できます'); sound.play('lose'); return; }
-    sound.play('coin'); sound.play('start'); sound.loop('reel', true);
-    flag = lot.draw(); spinning = true; t = 0; stops = [null, null, null]; won = []; leverT = 1; showLines = 0;
+    const free = lot().free > 0;
+    if (!free && !wallet.spend(bet)) { ui.toast('メダルが足りません。入口側の両替機で補充できます'); sound.play('lose'); return; }
+    if (!free) sound.play('coin'); sound.play('start'); sound.loop('reel', true);
+    bonusSpin = free; flag = lot().draw(); spinning = true; t = 0; stops = [null, null, null]; won = []; result = ''; leverT = 1; showLines = blink = 0; look(); lampPanel.redraw(drawLamp(flag));
+    if (aiming()) sound.play('reach', 0.6);
     for (let i = 0; i < 3; i++) { settled[i] = false; bounce[i] = 0; lamp(i, true); }
     status();
   }
   function stop(i: number): void {
     if (!spinning || t < MIN_SPIN || stops[i] !== null) return;
     const at = Math.ceil(pos[i]), cell = chooseStop(stops, i, at, flag, bet);
-    stops[i] = cell; lamp(i, false);
+    stops[i] = cell; lamp(i, false); look(); status();
     // 今の位置から前へ進んで、止まるコマまで滑らせる
     goal[i] = at + ((((cell - at) % CELLS) + CELLS) % CELLS);
   }
-  const goal = [0, 0, 0];
-  /** 3 つとも止まった。払い戻しは演出より先に済ませる */
-  function finish(): void {
-    spinning = false; sound.loop('reel', false); const s = stops as number[], h = hits(s, bet), pay = lot.settle(s, bet); wallet.earn(pay);
-    won = h.map((x) => x.line); blink = pay ? 2.2 : 0; nextWait = 0.2;
-    if (pay) { const bonus = h.some((x) => isBonus(x.role)), name = ROLES[h[0].role].name; ui.big(`${name} +${pay}`, bonus ? 'jackpot' : 'win', bonus ? 2.6 : 1.2); sound.play(bonus ? 'jackpot' : 'win'); if (bonus) nextWait = 1.2; }
-    setChance(lot.carry >= 0); status();
+  /** 3 つの止まる位置が決まった後の精算。演出より先に済ませる */
+  function pay(): { pay: number; got: boolean } {
+    const s = stops as number[], n = lot().settle(s, bet), got = hits(s, bet).some((h) => h.role === flag); wallet.earn(n); spinning = false;
+    if (got && isBonus(flag)) gains[bet - 1] = 0; else if (bonusSpin) gains[bet - 1] += n;
+    return { pay: n, got };
   }
-  function setBet(n: number): void { const v = Math.max(1, Math.min(3, n)); showLines = 0.9; blink = 0; won = []; if (v !== bet) { bet = v; sound.play('button'); } status(); }
+  function finish(): void {
+    sound.loop('reel', false); const r = pay(), name = flag >= 0 ? ROLES[flag].name : '', gain = gains[bet - 1], over = bonusSpin && !lot().free;
+    won = hits(stops as number[], bet).map((x) => x.line); blink = r.got ? 2.2 : 0; nextWait = 0.2; bonusSpin = false;
+    if (r.got && isBonus(flag)) { ui.big(`${name} がそろった！\n無料 ${ROLES[flag].free} 回`, 'jackpot', 2.6); sound.play('jackpot'); nextWait = 1.2; }
+    else if (over) { result = `ボーナスで +${gain} 枚。`; ui.big(`ボーナス終了\n+${gain} 枚`, 'jackpot', 2.2); sound.play('jackpot'); nextWait = 0.8; }
+    else if (r.got) { result = `${name} +${r.pay}。`; ui.big(`${name} +${r.pay}`, 'win', 1.2); sound.play('win'); }
+    else if (aiming()) { result = `${name}は「いま！」で止める。`; ui.big(`${name}を取りこぼした`, 'lose', 1.4); sound.play('lose'); }
+    else result = 'はずれ。';
+    status();
+  }
+  function setBet(n: number): void {
+    const v = Math.max(1, Math.min(3, n)), l = lot(); if (v !== bet && l.free) { ui.toast('ボーナスの間は賭けを変えられません'); return; }
+    showLines = 0.9; blink = 0; won = []; result = '';
+    if (v !== bet) { if (l.carry >= 0) ui.toast(`賭け ${bet} 枚の ${ROLES[l.carry].name} は取っておきます`); bet = v; sound.play('button'); } status();
+  }
 
   return {
     id: 'slot', name: 'スロット', size: { w: 2.5, d: 0.86 },
     help: [['決定', '回す・止める'], ['← ↓ →', '好きな順に止める'], ['↑ ↓', '賭け 1〜3 枚']],
-    camera: { pos: [0, 1.29, -1.42], target: [0, 1.14, -0.3], w: 0.8, h: 0.76 },
-    enter() { status(); showLines = 0.9; },
+    guide: [
+      'ランプと同じ絵柄をねらう。7 赤、BAR 青、スイカ 緑、チェリー 桃。',
+      '「いま！」が光っている間に、そのリールを止める。',
+      'ベル（黄）はどこで止めてもそろう。ランプなしは、はずれ。',
+      `7 は無料 ${ROLES[0].free} 回、BAR は ${ROLES[1].free} 回。そろうまで何度でもねらえる。`,
+      `ボーナスなしが ${CEILING} 回続くと 7 が当たる。数は賭け枚数ごと。`,
+      'ねらえば戻りは約 108%。賭け枚数を変えても割合は同じ。',
+    ],
+    guideFirst: true,
+    camera: { pos: [0, 1.31, -1.46], target: [0, 1.17, -0.3], w: 0.8, h: 0.8 },
+    enter() { result = ''; status(); showLines = 0.9; },
     update(dt: number, { pressed }: MachineInput) {
       nextWait -= dt; t += dt;
       if (!spinning) { if (pressed.up) setBet(bet + 1); if (pressed.down) setBet(bet - 1); if (pressed.ok && nextWait <= 0) start(); }
@@ -80,7 +128,7 @@ export const createSlot: MachineFactory = ({ root, kit, wallet, sound, ui }) => 
         } else if (bounce[i] > 0) bounce[i] = Math.max(0, bounce[i] - dt * 9);
         place(i);
       }
-      leverT = Math.max(0, leverT - dt * 4); lever.rotation.x = -Math.sin(leverT * Math.PI) * 0.7;
+      signs(); leverT = Math.max(0, leverT - dt * 4); lever.rotation.x = -Math.sin(leverT * Math.PI) * 0.7;
       showLines -= dt; blink -= dt;
       lines.forEach((m, i) => m.setEnabled(blink > 0 ? won.includes(i) && blink % 0.24 > 0.08 : showLines > 0 && i < lineCount(bet)));
     },
@@ -88,10 +136,11 @@ export const createSlot: MachineFactory = ({ root, kit, wallet, sound, ui }) => 
       // 抽選は済んでいるので、残りのリールをその場で止めて精算する（返すと、はずれだけ取り消せてしまう）
       if (spinning) {
         for (let i = 0; i < 3; i++) { if (stops[i] === null) stops[i] = chooseStop(stops, i, Math.ceil(pos[i]), flag, bet); pos[i] = stops[i]!; settled[i] = true; lamp(i, false); }
-        const pay = lot.settle(stops as number[], bet); wallet.earn(pay); spinning = false; setChance(lot.carry >= 0); if (pay) ui.toast(`残りを止めて +${pay} 枚`);
+        const r = pay(), l = lot(); bonusSpin = false; count();
+        if (r.got && isBonus(flag)) ui.toast(`残りを止めて ${ROLES[flag].name} がそろいました。無料 ${l.free} 回は次に遊ぶとき続きから`, 4); else if (r.pay) ui.toast(`残りを止めて +${r.pay} 枚`);
       }
       for (let i = 0; i < 3; i++) { bounce[i] = 0; place(i); }
-      for (const m of lines) m.setEnabled(false); blink = showLines = leverT = 0; lever.rotation.x = 0;
+      for (const m of lines) m.setEnabled(false); signs(); flag = -1; lampPanel.redraw(drawLamp(-1)); blink = showLines = leverT = 0; lever.rotation.x = 0;
     },
   };
   /** あと 1 つで 7 か BAR がそろうとき、音で知らせる */
@@ -108,25 +157,36 @@ function cabinet(kit: Kit, p: TransformNode, x: number, color: string): void {
   kit.box(n, [0.76, 0.05, 0.26], [0, 0.8, -0.4], '#d8dde8'); kit.box(n, [0.78, 0.09, 0.24], [0, 0.735, -0.39], dark);
   for (const s of [-1, 1]) { kit.box(n, [0.03, 1.15, 0.6], [s * 0.375, 1.37, 0], color); kit.box(n, [0.075, 0.34, 0.03], [s * 0.335, REEL_Y, -0.305], dark); kit.box(n, [0.012, 0.3, 0.012], [s * 0.305, REEL_Y, -0.322], '#ffe14d', 'glow'); kit.box(n, [0.016, 0.28, 0.1], [s * 0.1, REEL_Y, -0.24], dark); }
   kit.box(n, [0.75, 1.15, 0.02], [0, 1.37, 0.29], dark); kit.box(n, [0.75, 0.02, 0.6], [0, 1.94, 0], color);
-  kit.box(n, [0.75, 0.13, 0.03], [0, 0.92, -0.305], dark); kit.sign(n, 0.6, 0.075, [0, 0.922, -0.323], '左　　中　　右', '#ffffff', '#3a2370');
+  kit.box(n, [0.75, 0.13, 0.03], [0, 0.92, -0.305], dark); kit.panel(n, 0.6, 0.075, [0, 0.922, -0.323], (g, w, h) => { drawSign(g, w, h, '', '#ffffff', '#3a2370'); g.font = `900 ${h * 0.6}px ${FONT}`; [...'左中右'].forEach((c, i) => g.fillText(c, (w * (i * 2 + 1)) / 6, h * 0.53)); });
   kit.box(n, [0.75, 0.69, 0.03], [0, 1.602, -0.305], dark);
-  kit.panel(n, 0.7, 0.13, [0, 1.44, -0.323], drawTable, 1400); kit.panel(n, 0.68, 0.36, [0, 1.73, -0.323], (g, w, h) => drawSign(g, w, h, 'LUCKY 7', '#ffe14d', '#d61f45'));
+  kit.panel(n, 0.7, 0.1, [0, 1.503, -0.323], drawTable, 1400); kit.panel(n, 0.68, 0.34, [0, 1.74, -0.323], (g, w, h) => drawSign(g, w, h, 'LUCKY 7', '#ffe14d', '#d61f45'));
 }
-/** 配当表（賭け 1 枚あたり） */
+/** 配当表（賭け 1 枚あたり）。7 と BAR は無料の回数 */
 const drawTable: Draw = (g, w, h) => {
   g.fillStyle = '#fff6dc'; g.fillRect(0, 0, w, h); g.textBaseline = 'middle'; g.textAlign = 'left';
   // 幅の違う絵柄を、左から詰めて並べる
-  g.font = `900 ${h * 0.31}px ${FONT}`; const wide = [0.4, 0.66, 0.54, 0.46, 0.46].map((v) => v * h), texts = ROLES.map((r) => `×${r.pay}`), len = texts.map((t) => g.measureText(t).width);
+  g.font = `900 ${h * 0.34}px ${FONT}`; const wide = [0.5, 0.8, 0.66, 0.56, 0.56].map((v) => v * h), texts = ROLES.map((r) => (r.free ? `無料${r.free}` : `×${r.pay}`)), len = texts.map((t) => g.measureText(t).width);
   const gap = (w - [...wide, ...len].reduce((n, v) => n + v, 0)) / 6; let x = gap;
-  ROLES.forEach((_, i) => { drawSymbol(g, i, x + wide[i] / 2, h / 2, h * (i === 1 ? 0.46 : 0.52)); x += wide[i]; g.fillStyle = '#3a1700'; g.fillText(texts[i], x, h / 2 + 3); x += len[i] + gap; });
+  ROLES.forEach((_, i) => { drawSymbol(g, i, x + wide[i] / 2, h / 2, h * (i === 1 ? 0.54 : 0.62)); x += wide[i]; g.fillStyle = '#3a1700'; g.textAlign = 'left'; g.fillText(texts[i], x, h / 2 + 3); x += len[i] + gap; });
 };
-const drawChance = (on: boolean): Draw => (g, w, h) => drawSign(g, w, h, on ? '★ ボーナス確定！ねらえ！ ★' : 'BONUS CHANCE', on ? '#ffffff' : '#7a6a94', on ? '#ff2f6e' : '#2a1d42');
+/** 予告ランプ。色・絵柄・言葉の 3 つで知らせる。はずれは消えたまま */
+const drawLamp = (role: number): Draw => (g, w, h) => {
+  if (role < 0) { g.fillStyle = '#1a1028'; g.fillRect(0, 0, w, h); g.strokeStyle = '#3a2a55'; g.lineWidth = h * 0.06; g.strokeRect(0, 0, w, h); return; }
+  g.fillStyle = COLORS[role]; g.fillRect(0, 0, w, h); g.strokeStyle = '#ffffff'; g.lineWidth = h * 0.12; g.strokeRect(0, 0, w, h);
+  const side = w * 0.27; g.fillStyle = '#fffaf0'; g.fillRect(h * 0.1, h * 0.1, side - h * 0.1, h * 0.8); drawSymbol(g, role, side / 2 + h * 0.05, h / 2, h * 0.76);
+  const text = role === BELL ? 'どこでも OK' : 'をねらえ！'; let s = h * 0.56; g.font = `900 ${s}px ${FONT}`; s *= Math.min(1, (w - side) * 0.88 / g.measureText(text).width);
+  g.font = `900 ${s}px ${FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = role === BELL ? '#3a1700' : '#ffffff'; g.fillText(text, (w + side) / 2, h * 0.53);
+};
+const drawCount = (text: string, hot: boolean): Draw => (g, w, h) => {
+  g.fillStyle = hot ? '#ff2f6e' : '#0e0818'; g.fillRect(0, 0, w, h); let s = h * 0.74; g.font = `900 ${s}px ${FONT}`; s *= Math.min(1, (w * 0.95) / g.measureText(text).width);
+  g.font = `900 ${s}px ${FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = hot ? '#ffffff' : '#7fe9ff'; g.fillText(text, w / 2, h * 0.54);
+};
 
 function stripMaterial(kit: Kit, reel: readonly number[]): StandardMaterial {
   const W = 192, H = 96;
   const mat = kit.picture(W, H * CELLS, (g, w, h) => {
     g.fillStyle = '#fffaf0'; g.fillRect(0, 0, w, h);
-    reel.forEach((s, i) => { const y = (CELLS - 1 - i) * H; g.fillStyle = '#00000014'; g.fillRect(0, y, w, 2); drawSymbol(g, s, w / 2, y + H / 2, H * 0.86); });
+    reel.forEach((s, i) => { const y = (CELLS - 1 - i) * H; g.fillStyle = TINTS[s]; g.fillRect(0, y, w, H); g.fillStyle = '#00000014'; g.fillRect(0, y, w, 2); drawSymbol(g, s, w / 2, y + H / 2, H * 0.86); });
   }).mat;
   mat.backFaceCulling = false; return mat;
 }

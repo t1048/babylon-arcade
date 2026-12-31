@@ -104,6 +104,12 @@ export const createPusher: MachineFactory = ({ scene, root, kit, wallet, sound, 
   return {
     id: 'pusher', name: 'コインプッシャー', size: { w: 1.4, d: 1.3 }, physics: true,
     help: [['← →', '狙う'], ['決定', '入れる（押し続けて連続）']],
+    guide: [
+      '手前の金のふちへ落ちたメダルだけが獲得になる。',
+      '左右の溝と、手前の両角（赤のふち）は没収。',
+      `大メダルは 10 枚分。${BIG_EVERY[0]}〜${BIG_EVERY[1]} 枚入れるごとに 1 枚落ちてくる。`,
+      '大メダルは左か右に落ちる。金のふちへ押し出そう。',
+    ],
     camera: { pos: [0, 1.95, -1.15], target: [0, 0.93, -0.03], w: 1.16, h: 0.82 },
     enter() { if (group) group.thaw(); else build(); put = got = combo = 0; wait = 0.1; status(); ui.okLabel('入れる'); },
     update(dt: number, { held }: MachineInput) {
